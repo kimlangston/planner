@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debt Planner</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Debt Planner">
+<meta name="theme-color" content="#0f1115">
+<style>
+  :root { --bg:#0b0e14; --card:#151a23; --line:#262d3a; --text:#f2f4f8; --muted:#9aa4b2;
+          --green:#2ecc71; --red:#ff5c5c; --orange:#ffa63d; --yellow:#ffd600; --blue:#4ea1ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { padding:12px 18px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between; }
+  h1 { font-size:20px; margin:0; }
+  #backup { font-size:13px; color:var(--muted); } #backup.bad { color:var(--red); font-weight:600; }
+  nav { display:flex; flex-wrap:wrap; gap:6px; padding:10px 18px; border-bottom:1px solid var(--line); }
+  nav button { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 12px; font:inherit; cursor:pointer; }
+  nav button.on { border-color:var(--blue); color:var(--blue); font-weight:600; }
+  main { padding:16px 18px 40px; max-width:1240px; margin:0 auto; }
+  section { display:none; } section.on { display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  .inner { background:var(--bg); }
+  h2 { font-size:17px; margin:0 0 10px; } h3 { font-size:15px; margin:0 0 8px; }
+  .muted { color:var(--muted); } .green { color:var(--green); } .red { color:var(--red); } .blue { color:var(--blue); } .yellow { color:var(--yellow); }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; font-size:13px; }
+  .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; border:1px solid var(--line); }
+  .tag.debt { color:var(--orange); border-color:var(--orange); } .tag.fixed { color:var(--blue); border-color:var(--blue); }
+  .tag.ok { color:var(--green); border-color:var(--green); } .tag.near { color:var(--yellow); border-color:var(--yellow); } .tag.over { color:var(--red); border-color:var(--red); }
+  .form { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:8px; align-items:end; }
+  label.f { display:flex; flex-direction:column; gap:3px; font-size:13px; color:var(--muted); }
+  input, select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px; font:inherit; min-width:0; }
+  input:focus, select:focus, button:focus-visible { outline:2px solid var(--blue); outline-offset:1px; }
+  td input { width:100px; padding:4px 6px; }
+  .btn { background:var(--blue); color:#000; border:0; border-radius:8px; padding:8px 14px; font:inherit; font-weight:700; cursor:pointer; }
+  .btn.ghost { background:transparent; color:var(--text); border:1px solid var(--line); font-weight:500; }
+  #syncBar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 18px 0; padding:10px 12px; border:1px solid var(--line); border-radius:10px; }
+  #syncBar[hidden] { display:none; } #syncMsg { flex-basis:100%; font-size:13px; }
+  .btn.small { padding:3px 10px; font-size:13px; }
+  .btn.danger { background:transparent; color:var(--red); border:1px solid var(--red); font-weight:500; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .big { font-size:24px; font-weight:700; }
+  .row { display:flex; flex-wrap:wrap; gap:14px; align-items:center; }
+  .stat { flex:1 1 180px; }
+  .bar { height:12px; background:var(--line); border-radius:6px; overflow:hidden; } .bar > i { display:block; height:100%; background:var(--green); }
+  .split { display:flex; height:14px; border-radius:7px; overflow:hidden; background:var(--line); margin-top:6px; } .split i { display:block; height:100%; }
+  input[type=range] { width:100%; accent-color:var(--blue); padding:0; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; } .chip { background:var(--bg); border:1px solid var(--line); border-radius:14px; padding:3px 6px 3px 10px; display:inline-flex; gap:4px; align-items:center; }
+  .chip button { background:transparent; border:0; color:var(--muted); cursor:pointer; font:inherit; padding:0 4px; }
+  .chip .nm { cursor:pointer; }
+  .pill { border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; padding:3px 10px; cursor:pointer; font:inherit; }
+  .pill.keep.on { border-color:var(--green); color:var(--green); font-weight:700; } .pill.cancel.on { border-color:var(--red); color:var(--red); font-weight:700; }
+  .note { font-size:13px; color:var(--muted); margin:8px 0 0; }
+  .empty { color:var(--muted); padding:8px 0; }
+  .msg { font-size:13px; margin-top:6px; min-height:1em; } .msg.bad { color:var(--red); }
+  @media (max-width:760px) { td input { width:70px; } th, td { padding:6px 5px; } .two { grid-template-columns:1fr; } .big { font-size:21px; } main, header, nav { padding-left:10px; padding-right:10px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Debt Planner</h1>
+  <span id="backup">Checking the backup on this PC…</span>
+</header>
+<div id="syncBar" hidden>
+  <b>Sync with your PC</b>
+  <label class="btn" for="syncFile">1. Open sync file</label><input type="file" id="syncFile" accept=".json,application/json" hidden>
+  <button type="button" class="btn" id="syncSave">2. Save sync file</button>
+  <span id="syncMsg" class="muted">Pick OneDrive › Debt planner › debt-planner-sync.json, then save it back to the same place.</span>
+</div>
+<nav id="tabs">
+  <button type="button" data-t="bills" class="on">Bills</button>
+  <button type="button" data-t="pay">Paychecks</button>
+  <button type="button" data-t="cal">Bill calendar</button>
+  <button type="button" data-t="spend">Spending</button>
+  <button type="button" data-t="subs">Subscriptions</button>
+  <button type="button" data-t="first">Which debt first</button>
+  <button type="button" data-t="date">Debt-free date</button>
+  <button type="button" data-t="prog">Progress</button>
+</nav>
+<main>
+
+<section id="bills" class="on">
+  <div class="card"><h2>Bills</h2><div class="scroll" id="billList"></div></div>
+  <div class="card"><h3 id="billFormTitle">Add a bill</h3>
+    <form id="billForm" class="form" autocomplete="off">
+      <label class="f">Name<input name="name" maxlength="60" required></label>
+      <label class="f">Type<select name="type"><option value="fixed">Fixed bill</option><option value="debt">Debt</option></select></label>
+      <label class="f"><span id="amtLbl">Amount $</span><input name="amount" inputmode="decimal" required></label>
+      <label class="f">Due day (1-31)<input name="due" inputmode="numeric" required></label>
+      <label class="f debtOnly">Balance $<input name="balance" inputmode="decimal"></label>
+      <label class="f debtOnly">APR %<input name="apr" inputmode="decimal"></label>
+      <div class="row"><button class="btn" type="submit" id="billSubmit">Add bill</button><button class="btn ghost" type="button" id="billCancel" hidden>Cancel edit</button></div>
+    </form>
+    <div class="msg" id="billMsg"></div>
+    <p class="note">For a debt, the amount is its minimum payment. When a statement comes, click Edit and type the new balance.</p>
+  </div>
+</section>
+
+<section id="pay">
+  <div class="card"><h2>Paychecks</h2>
+    <div class="form">
+      <label class="f">Pay schedule<select id="paySched"><option value="biweekly">Every 2 weeks</option><option value="weekly">Weekly</option><option value="semimonthly">Twice a month (1st + 15th)</option><option value="monthly">Monthly</option></select></label>
+      <label class="f">Usual paycheck $<input id="payAmt" inputmode="decimal"></label>
+      <label class="f">Next payday<input id="payNext" type="date"></label>
+    </div>
+    <div class="msg" id="payMsg"></div>
+  </div>
+  <div class="card"><h3>Estimated pay dates (next 3 months)</h3><div class="scroll" id="payList"></div>
+    <p class="note">Estimates from your schedule.</p></div>
+</section>
+
+<section id="cal">
+  <div class="card"><h2>Bill calendar: which paycheck covers which bill</h2>
+    <p class="muted" style="margin-top:0">Each paycheck covers the bills due from its payday until the day before the next payday. Spending budget = your category budgets + subscriptions not marked Cancel, spread over your paychecks.</p>
+    <div id="calList"></div></div>
+</section>
+
+<section id="spend">
+  <div class="card"><h2>Add spending</h2>
+    <form id="spendForm" class="form" autocomplete="off">
+      <label class="f">Amount $<input name="amount" inputmode="decimal" required></label>
+      <label class="f">Category<select name="cat" id="spendCat"></select></label>
+      <label class="f">Date<input name="date" type="date" required></label>
+      <label class="f">Note<input name="note" maxlength="80"></label>
+      <button class="btn" type="submit">Add spending</button>
+    </form>
+    <div class="msg" id="spendMsg"></div>
+  </div>
+  <div class="card"><h2>Categories</h2>
+    <div class="chips" id="catChips"></div>
+    <form id="catForm" class="row" style="margin-top:10px" autocomplete="off"><input name="name" placeholder="New category" maxlength="40" aria-label="New category"><button class="btn" type="submit">Add category</button></form>
+    <div class="msg" id="catMsg"></div>
+    <p class="note">Click a name to rename it, × to remove it (its spending moves to "Other").</p>
+  </div>
+  <div class="card"><h2 id="whereTitle">Where it goes</h2><div class="scroll" id="whereTable"></div>
+    <p class="note">Type a budget for each category. Color: <span class="green">green</span> = under 85% of the budget, <span class="yellow">yellow</span> = 85-100%, <span class="red">red</span> = over.</p></div>
+  <div class="card" id="foodCard"><h2>Food delivery</h2><div class="row" id="foodStats"></div>
+    <div class="form" style="margin-top:10px"><label class="f">Your monthly target $<input id="foodTarget" inputmode="decimal"></label></div></div>
+  <div class="card"><h3 id="spendListTitle">Spending this month</h3><div class="scroll" id="spendList"></div></div>
+</section>
+
+<section id="subs">
+  <div class="card"><h2>Subscriptions</h2><div class="scroll" id="subList"></div>
+    <div class="row" style="margin-top:12px" id="subStats"></div>
+    <p class="note">Marking Cancel doesn't cancel anything. You cancel with the company, then click Remove here.</p></div>
+  <div class="card"><h3>Add a subscription</h3>
+    <form id="subForm" class="form" autocomplete="off">
+      <label class="f">Name<input name="name" maxlength="60" required></label>
+      <label class="f">$ per month<input name="amt" inputmode="decimal" required></label>
+      <label class="f">Renews on day<input name="day" inputmode="numeric" required></label>
+      <button class="btn" type="submit">Add subscription</button>
+    </form>
+    <div class="msg" id="subMsg"></div></div>
+</section>
+
+<section id="first">
+  <div class="card"><h2>Which debt first: compare, then you pick</h2>
+    <p class="muted" style="margin-top:0">Same money in both: minimums + <b id="extraLbl1"></b>/month extra (set on Debt-free date). When a debt is paid off, its minimum rolls to the next one.</p>
+    <div class="form" style="margin-bottom:12px"><label class="f">Pin a debt to go first (optional)<select id="pinSel"></select></label></div>
+    <div class="two" id="compare"></div>
+  </div>
+</section>
+
+<section id="date">
+  <div class="card"><h2>Debt-free date vs your goal</h2>
+    <div class="form">
+      <label class="f">Your goal: debt-free by (month)<input id="goal" type="month"></label>
+      <label class="f">Extra $ per month on top of minimums<input id="extraNum" inputmode="decimal"></label>
+    </div>
+    <input type="range" id="extra" min="0" max="2000" step="25" aria-label="Extra per month" style="margin-top:10px">
+    <div id="dateStats" style="margin-top:12px"></div>
+    <div class="card inner" id="cutBox" style="margin-top:12px"></div>
+  </div>
+  <div class="card"><h2>Target a specific debt</h2>
+    <p class="muted" style="margin-top:0">Pick a "paid off by" month for any debt. "Needs per month" = paying that one debt alone by then.</p>
+    <div class="scroll" id="targetTable"></div></div>
+</section>
+
+<section id="prog">
+  <div class="card"><h2>Progress</h2><div class="row" id="progStats"></div>
+    <div class="bar" style="margin-top:10px"><i id="progBar" style="width:0"></i></div>
+    <p class="note" id="hereLine"></p></div>
+  <div class="card"><h3 id="checkTitle">Check off payments</h3><div class="scroll" id="checkList"></div></div>
+  <div class="card"><h3>Balances</h3><div id="balBars"></div>
+    <p class="note">Update a balance on the Bills tab (Edit) when your statement comes.</p></div>
+</section>
+
+</main>
+<script src="logic.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

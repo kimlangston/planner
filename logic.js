@@ -32,8 +32,62 @@
     return out;
   }
 
+  // ---------- amounts that change by month (e.g. $200 one month, $400 the next, repeat) ----------
+  const okPattern = (p) => Array.isArray(p) && p.length >= 2 && p.length <= 12 && p.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
+  const mod = (a, n) => ((a % n) + n) % n;
+  // amount of a bill in month k (month index). A pattern starts at patStart (its 1st amount); months before it count backwards.
+  function amountFor(bill, k) {
+    if (bill && okPattern(bill.pattern)) { const s = parseYm(bill.patStart); return s == null ? bill.pattern.reduce((x, y) => x + y, 0) / bill.pattern.length : bill.pattern[mod(k - s, bill.pattern.length)]; }   // no start month = the average
+    return Math.max(0, num(bill && bill.amount) || 0);
+  }
+  const avgAmount = (bill) => okPattern(bill && bill.pattern) ? bill.pattern.reduce((a, b) => a + b, 0) / bill.pattern.length : Math.max(0, num(bill && bill.amount) || 0);
+  // "200, 400" -> [200, 400]; null if not 2-12 amounts of 0 or more
+  function parsePattern(str) {
+    const parts = String(str || "").split(/[,/;]|\s+then\s+/i).map((x) => x.trim()).filter(Boolean);
+    const vals = parts.map(num); return parts.length >= 2 && parts.length <= 12 && vals.every((v) => Number.isFinite(v) && v >= 0) ? vals.map((v) => Math.round(v * 100) / 100) : null;
+  }
+
+  // ---------- APR from last month's interest ----------
+  // APR typed = used. No APR but interest $ + balance = estimate: interest ÷ balance × 12. Neither = 0 (missing).
+  function aprOf(bill) {
+    const a = num(bill && bill.apr); if (Number.isFinite(a) && a >= 0) return { apr: a, est: false };
+    const i = num(bill && bill.intAmt), b = num(bill && bill.balance);
+    if (i > 0 && b > 0) return { apr: Math.round(i / b * 1200 * 100) / 100, est: true };
+    return { apr: 0, est: false, missing: true };
+  }
+
+  // ---------- yearly subscriptions ----------
+  const subMonthly = (s) => { const a = Math.max(0, num(s && s.amt) || 0); return s && s.bill === "yearly" ? a / 12 : a; };
+  // yearly renewal dates in [a, b): same month + day every year (Feb 29 -> Feb 28)
+  function renewalsBetween(s, a, b) {
+    const r = parseYmd(s && s.renew); if (!r || !(s.bill === "yearly")) return [];
+    const out = []; for (let y = a.getFullYear(); y <= b.getFullYear(); y++) { const d = dueDate(y, r.getMonth(), r.getDate()); if (d >= a && d < b) out.push(d); } return out;
+  }
+  const nextRenewal = (s, from) => { const x = renewalsBetween(s, from, new Date(from.getFullYear() + 1, from.getMonth(), from.getDate() + 1)); return x[0] || null; };
+
+  // ---------- installment plans (Klarna / Afterpay / Affirm …) ----------
+  const PLAN_PER_YEAR = { biweekly: 26, monthly: 12 };
+  const planLeftN = (p) => Math.max(0, (parseInt(p && p.total, 10) || 0) - (parseInt(p && p.made, 10) || 0));
+  const planLeft = (p) => planLeftN(p) * Math.max(0, num(p && p.amount) || 0);
+  // the remaining payment dates, starting at p.next. Monthly keeps the first due day (31 -> 30 in short months).
+  function planDates(p) {
+    const start = parseYmd(p && p.next), n = planLeftN(p); if (!start || !n) return [];
+    const out = [], d0 = parseInt(p.day0, 10) || start.getDate();
+    for (let i = 0; i < n && i < 400; i++) out.push(p.sched === "monthly" ? dueDate(start.getFullYear(), start.getMonth() + i, d0) : new Date(start.getFullYear(), start.getMonth(), start.getDate() + 14 * i));
+    return out;
+  }
+  // Mark paid: one more payment made, next date moves on; "" when finished.
+  function planPaid(p) {
+    const made = Math.min((parseInt(p.made, 10) || 0) + 1, parseInt(p.total, 10) || 0), ds = planDates(p);
+    return { made, next: made >= (parseInt(p.total, 10) || 0) ? "" : (ds[1] ? toYmd(ds[1]) : ""), done: made >= (parseInt(p.total, 10) || 0) };
+  }
+  // what a plan costs per month on average (for the debt-free math)
+  const planMonthly = (p) => Math.max(0, num(p && p.amount) || 0) * (PLAN_PER_YEAR[p && p.sched] || 12) / 12;
+
   // Each paycheck covers bills due from its payday up to the day before the next payday.
-  function paycheckWindows(pay, bills, count) {
+  // Fixed bills + debts: their amount for that month. Installment plans: each payment on its real date.
+  // yearly (optional): yearly subscriptions; the full charge lands on the paycheck covering its renewal date.
+  function paycheckWindows(pay, bills, count, yearly) {
     const start = parseYmd(pay && pay.next); if (!start) return [];
     const far = new Date(start.getFullYear() + 1, start.getMonth() + 2, 1);
     const ds = payDates(pay, far).slice(0, count + 1); const amt = num(pay.amount);
@@ -42,10 +96,12 @@
       const a = ds[i], b = ds[i + 1], due = [];
       for (let k = ym(a); k <= ym(b); k++) {
         const m = fromYm(k);
-        for (const bill of bills) { const d = dueDate(m.getFullYear(), m.getMonth(), bill.due); if (d >= a && d < b) due.push({ bill, date: d }); }
+        for (const bill of bills) { if (bill.type === "plan") continue; const d = dueDate(m.getFullYear(), m.getMonth(), bill.due); if (d >= a && d < b) due.push({ bill, date: d, amt: amountFor(bill, k) }); }
       }
+      for (const bill of bills) if (bill.type === "plan") for (const d of planDates(bill)) if (d >= a && d < b) due.push({ bill, date: d, amt: Math.max(0, num(bill.amount) || 0) });
+      for (const s of yearly || []) for (const d of renewalsBetween(s, a, b)) due.push({ sub: s, date: d, amt: Math.max(0, num(s.amt) || 0) });
       due.sort((x, y) => x.date - y.date);
-      const total = due.reduce((t, x) => t + num(x.bill.amount), 0);
+      const total = due.reduce((t, x) => t + x.amt, 0);
       out.push({ date: a, amount: amt, due, total, left: amt - total });
     }
     return out;
@@ -86,6 +142,7 @@
     const r = apr / 1200; return r === 0 ? balance / months : balance * r / (1 - Math.pow(1 + r, -months));
   }
 
-  const api = { num, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, extraNeeded, paymentFor, DAY };
+  const api = { num, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, extraNeeded, paymentFor, DAY,
+    okPattern, amountFor, avgAmount, parsePattern, aprOf, subMonthly, renewalsBetween, nextRenewal, planLeftN, planLeft, planDates, planPaid, planMonthly, PLAN_PER_YEAR };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.DPL = api;
 })(typeof self !== "undefined" ? self : this);

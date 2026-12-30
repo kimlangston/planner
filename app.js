@@ -30,11 +30,22 @@
   function clean(o) {
     const b = blank(); if (!o || o.v !== 1) return b;
     const arr = (x) => Array.isArray(x) ? x.filter((y) => y && typeof y === "object" && !Array.isArray(y) && okId(y.id)).map((y) => { if (y.u !== undefined && !Number.isFinite(y.u)) { const { u, ...r } = y; return r; } return y; }) : [];
-    const bills = arr(o.bills).filter((x) => (x.type === "debt" || x.type === "fixed") && day(x.due) != null).map((x) => ({ ...x, due: day(x.due), name: String(x.name ?? "") }));
+    const int = (v, lo, hi) => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi ? n : null; };
+    const bills = arr(o.bills).filter((x) => (x.type === "debt" || x.type === "fixed" || x.type === "plan") && day(x.due) != null).map((x) => {
+      const y = { ...x, due: day(x.due), name: String(x.name ?? "") };
+      if (!L.okPattern(y.pattern)) { delete y.pattern; delete y.patStart; } else if (L.parseYm(y.patStart) == null) y.patStart = "";
+      if (y.intAmt !== undefined && !(Number.isFinite(y.intAmt) && y.intAmt >= 0)) y.intAmt = "";
+      if (y.type === "plan") {
+        y.provider = ["Klarna", "Afterpay", "Affirm", "Other"].includes(y.provider) ? y.provider : "Other";
+        y.total = int(y.total, 1, 520) ?? 1; y.made = Math.min(int(y.made, 0, 520) ?? 0, y.total);
+        y.sched = y.sched === "monthly" ? "monthly" : "biweekly"; y.next = L.parseYmd(y.next) ? y.next : ""; y.day0 = day(y.day0) ?? y.due;
+      }
+      return y; });
     const cats = arr(o.cats).map((x) => ({ ...x, name: String(x.name ?? ""), food: x.food === true }));
     const catIds = new Set(cats.map((c) => c.id));
     const spend = arr(o.spend).filter((x) => L.parseYmd(x.date)).map((x) => ({ ...x, cat: catIds.has(x.cat) ? x.cat : "", note: String(x.note ?? "") }));
-    const subs = arr(o.subs).filter((x) => day(x.day) != null).map((x) => ({ ...x, day: day(x.day), name: String(x.name ?? ""), mark: x.mark === "keep" || x.mark === "cancel" ? x.mark : "" }));
+    const subs = arr(o.subs).filter((x) => day(x.day) != null).map((x) => { const y = { ...x, day: day(x.day), name: String(x.name ?? ""), mark: x.mark === "keep" || x.mark === "cancel" ? x.mark : "" };
+      if (y.bill === "yearly" && L.parseYmd(y.renew)) y.day = L.parseYmd(y.renew).getDate(); else { y.bill = "monthly"; delete y.renew; } return y; });
     const billIds = new Set(bills.map((x) => x.id));
     const targets = {}; if (o.targets && typeof o.targets === "object") for (const [k, v] of Object.entries(o.targets)) if (billIds.has(k) && L.parseYm(v) != null) targets[k] = v;
     const paid = {}; if (o.paid && typeof o.paid === "object") for (const [k, v] of Object.entries(o.paid)) if (/^\d{4}-\d{2}$/.test(k) && Array.isArray(v)) paid[k] = v.filter((x) => billIds.has(x));
@@ -88,11 +99,16 @@
   }
 
   // ---------- helpers ----------
-  const debts = () => S.bills.filter((b) => b.type === "debt");
+  // debts for the payoff math: debts (APR typed or estimated from interest; average amount if it changes by month)
+  // + installment plans still running (0%, balance = payments left × amount, monthly cost = their payments per month)
+  const debts = () => [
+    ...S.bills.filter((b) => b.type === "debt").map((b) => ({ ...b, apr: L.aprOf(b).apr, amount: L.avgAmount(b) })),
+    ...S.bills.filter((b) => b.type === "plan" && L.planLeftN(b) > 0).map((b) => ({ ...b, balance: L.planLeft(b), apr: 0, amount: L.planMonthly(b), orig: (Number(b.total) || 0) * (L.num(b.amount) || 0) }))];
   const nowYm = () => L.ym(todayCT());
   const goalYm = () => L.parseYm(S.goal) ?? (2027 * 12 + 11);
-  const subTotal = () => S.subs.reduce((t, x) => t + (L.num(x.amt) || 0), 0);
-  const cancelTotal = () => S.subs.filter((x) => x.mark === "cancel").reduce((t, x) => t + (L.num(x.amt) || 0), 0);
+  // per month: a yearly subscription counts as ÷12
+  const subTotal = () => S.subs.reduce((t, x) => t + L.subMonthly(x), 0);
+  const cancelTotal = () => S.subs.filter((x) => x.mark === "cancel").reduce((t, x) => t + L.subMonthly(x), 0);
   const monthKey = (d) => d.slice(0, 7);
   const spentIn = (catId, ymStr) => S.spend.filter((x) => (x.cat || "") === catId && monthKey(x.date) === ymStr).reduce((t, x) => t + (L.num(x.amount) || 0), 0);
   const foodCat = () => S.cats.find((c) => c.food);
@@ -117,55 +133,123 @@
   });
 
   // ---------- bills ----------
+  // types: fixed | debt | plan (installment plan: Klarna, Afterpay, Affirm…). Fixed + debt may have amounts that change by month.
   let editId = null;
   const bf = $("billForm");
-  function showDebtFields() { const d = bf.type.value === "debt"; document.querySelectorAll(".debtOnly").forEach((x) => x.hidden = !d); $("amtLbl").textContent = d ? "Minimum payment $" : "Amount $"; }
-  bf.type.addEventListener("change", showDebtFields);
-  function resetBillForm() { editId = null; bf.reset(); $("billFormTitle").textContent = "Add a bill"; $("billSubmit").textContent = "Add bill"; $("billCancel").hidden = true; showDebtFields(); }
+  const PROVIDERS = ["Klarna", "Afterpay", "Affirm", "Other"];
+  const shortD = (d) => (d.getMonth() + 1) + "/" + d.getDate();
+  const monName = (k) => L.fromYm(k).toLocaleDateString("en-US", { month: "short" });
+  const isActivePlan = (b) => b.type === "plan" && L.planLeftN(b) > 0;
+  function showDebtFields() {
+    const t = bf.type.value, plan = t === "plan", alt = !plan && bf.alt.checked;
+    document.querySelectorAll(".debtOnly").forEach((x) => x.hidden = t !== "debt");
+    document.querySelectorAll(".planOnly").forEach((x) => x.hidden = !plan);
+    document.querySelectorAll(".notPlan").forEach((x) => x.hidden = plan);
+    document.querySelectorAll(".altOnly").forEach((x) => x.hidden = !alt);
+    bf.amount.closest("label").hidden = alt;
+    $("amtLbl").textContent = plan ? "Each payment $" : t === "debt" ? "Minimum payment $" : "Amount $";
+    $("billSubmit").textContent = editId ? "Save changes" : plan ? "Add plan" : "Add bill";
+  }
+  bf.type.addEventListener("change", showDebtFields); bf.alt.addEventListener("change", showDebtFields);
+  function resetBillForm() { editId = null; bf.reset(); $("billFormTitle").textContent = "Add a bill"; $("billCancel").hidden = true; showDebtFields(); }
   $("billCancel").addEventListener("click", () => { resetBillForm(); msg("billMsg", ""); });
   bf.addEventListener("submit", (e) => {
     e.preventDefault();
-    const name = bf.name.value.trim(), type = bf.type.value, amount = pos(bf.amount.value), due = Number(bf.due.value);
+    const name = bf.name.value.trim(), type = bf.type.value;
     if (!name) return msg("billMsg", "Type a name.", true);
-    if (!Number.isFinite(amount)) return msg("billMsg", "Amount must be a number, 0 or more.", true);
-    if (!Number.isInteger(due) || due < 1 || due > 31) return msg("billMsg", "Due day must be 1 to 31.", true);
-    let balance = "", apr = "";
-    if (type === "debt") {
-      balance = pos(bf.balance.value); apr = pos(bf.apr.value);
-      if (!Number.isFinite(balance)) return msg("billMsg", "Balance must be a number, 0 or more.", true);
-      if (!Number.isFinite(apr) || apr > 100) return msg("billMsg", "APR must be 0 to 100.", true);
+    let rec;
+    if (type === "plan") {
+      const amount = pos(bf.amount.value), total = Number(bf.total.value), made = bf.made.value.trim() === "" ? 0 : Number(bf.made.value), nx = L.parseYmd(bf.next.value);
+      if (!(amount > 0)) return msg("billMsg", "Each payment must be more than 0.", true);
+      if (!Number.isInteger(total) || total < 1 || total > 520) return msg("billMsg", "Total payments must be a whole number, 1 to 520.", true);
+      if (!Number.isInteger(made) || made < 0 || made > total) return msg("billMsg", "Payments made must be 0 to " + total + ".", true);
+      if (made < total && !nx) return msg("billMsg", "Pick the next payment date.", true);
+      const provider = PROVIDERS.includes(bf.provider.value) ? bf.provider.value : "Other", sched = bf.psched.value === "monthly" ? "monthly" : "biweekly";
+      rec = { name, type, provider, amount, total, made, sched, next: nx ? L.toYmd(nx) : "", day0: nx ? nx.getDate() : 1, due: nx ? nx.getDate() : 1, balance: "", apr: "" };
+    } else {
+      const due = Number(bf.due.value), alt = bf.alt.checked;
+      if (!Number.isInteger(due) || due < 1 || due > 31) return msg("billMsg", "Due day must be 1 to 31.", true);
+      let amount, pattern = null, patStart = "";
+      if (alt) {
+        pattern = L.parsePattern(bf.pattern.value); if (!pattern) return msg("billMsg", "Type 2 to 12 amounts in order, like 200, 400.", true);
+        patStart = L.parseYm(bf.patStart.value) != null ? bf.patStart.value : L.toYm(nowYm());
+        amount = Math.round(L.avgAmount({ pattern }) * 100) / 100;   // the average, for anything that needs one number
+      } else { amount = pos(bf.amount.value); if (!Number.isFinite(amount)) return msg("billMsg", "Amount must be a number, 0 or more.", true); }
+      let balance = "", apr = "", intAmt = "";
+      if (type === "debt") {
+        balance = pos(bf.balance.value); if (!Number.isFinite(balance)) return msg("billMsg", "Balance must be a number, 0 or more.", true);
+        const at = bf.apr.value.trim(), it = bf.intAmt.value.trim();
+        if (at) { apr = pos(at); if (!Number.isFinite(apr) || apr > 100) return msg("billMsg", "APR must be 0 to 100.", true); }
+        if (it) { intAmt = pos(it); if (!Number.isFinite(intAmt)) return msg("billMsg", "Interest must be a number, 0 or more.", true); }
+        if (!at && !it) return msg("billMsg", "Type the APR, or last month's interest charge $.", true);
+        if (!at && !(balance > 0)) return msg("billMsg", "To estimate the APR from interest, type the balance too.", true);
+      }
+      rec = { name, type, amount, due, balance, apr, intAmt, pattern, patStart };
+      if (!pattern) { delete rec.pattern; delete rec.patStart; }
     }
     if (editId) {
       const b = S.bills.find((x) => x.id === editId); if (!b) return resetBillForm();
-      Object.assign(b, { name, type, amount, due, balance, apr }); if (type === "debt") b.orig = Math.max(L.num(b.orig) || 0, balance);
+      for (const k of ["pattern", "patStart", "intAmt", "provider", "total", "made", "sched", "next", "day0"]) delete b[k];
+      Object.assign(b, rec); if (type === "debt") b.orig = Math.max(L.num(b.orig) || 0, rec.balance); else if (type === "plan") b.orig = rec.total * rec.amount;
       msg("billMsg", "Saved " + name + ".");
     } else {
-      S.bills.push({ id: uid(), name, type, amount, due, balance, apr, orig: type === "debt" ? balance : "" });
+      S.bills.push({ id: uid(), ...rec, orig: type === "debt" ? rec.balance : type === "plan" ? rec.total * rec.amount : "" });
       msg("billMsg", "Added " + name + ".");
     }
     resetBillForm(); save(); renderAll();
   });
   $("billList").addEventListener("click", (e) => {
-    const id = e.target.dataset.edit || e.target.dataset.del; if (!id) return;
+    const d = e.target.dataset, id = d.edit || d.del || d.planpaid; if (!id) return;
     const b = S.bills.find((x) => x.id === id); if (!b) return;
-    if (e.target.dataset.edit) {
-      editId = id; bf.name.value = b.name; bf.type.value = b.type; bf.amount.value = b.amount; bf.due.value = b.due; bf.balance.value = b.balance ?? ""; bf.apr.value = b.apr ?? "";
-      $("billFormTitle").textContent = "Edit " + b.name; $("billSubmit").textContent = "Save changes"; $("billCancel").hidden = false; showDebtFields(); bf.name.focus();
+    if (d.planpaid) {
+      Object.assign(b, L.planPaid(b)); save(); renderAll();
+      if (b.made >= b.total) msg("billMsg", "🎉 " + b.name + " is paid off! All " + b.total + " payments done.");
+      else msg("billMsg", "Marked paid: " + b.name + " (" + b.made + " of " + b.total + ").");
+      $("billMsg").classList.toggle("celebrate", b.made >= b.total);
+    } else if (d.edit) {
+      editId = id; bf.reset(); bf.name.value = b.name; bf.type.value = b.type;
+      if (b.type === "plan") { bf.provider.value = b.provider || "Other"; bf.amount.value = b.amount; bf.total.value = b.total; bf.made.value = b.made; bf.psched.value = b.sched; bf.next.value = b.next || ""; }
+      else {
+        bf.due.value = b.due; bf.balance.value = b.balance ?? ""; bf.apr.value = b.apr ?? ""; bf.intAmt.value = b.intAmt ?? "";
+        if (L.okPattern(b.pattern)) { bf.alt.checked = true; bf.pattern.value = b.pattern.join(", "); bf.patStart.value = b.patStart || ""; } else bf.amount.value = b.amount;
+      }
+      $("billFormTitle").textContent = "Edit " + b.name; $("billCancel").hidden = false; showDebtFields(); bf.name.focus();
     } else twoClick(e.target, () => {
       S.bills = S.bills.filter((x) => x.id !== id); delete S.targets[id]; if (S.pin === id) S.pin = "";
       if (editId === id) resetBillForm(); save(); renderAll(); msg("billMsg", "Removed " + b.name + ".");
     });
   });
+  $("donePlans").addEventListener("click", (e) => { const id = e.target.dataset.del; if (!id) return; const b = S.bills.find((x) => x.id === id);
+    if (b) twoClick(e.target, () => { S.bills = S.bills.filter((x) => x.id !== id); delete S.targets[id]; if (S.pin === id) S.pin = ""; save(); renderAll(); msg("billMsg", "Removed " + b.name + "."); }); });
+  // what a bill costs in month k (plans: their payments that month)
+  const billIn = (b, k) => b.type === "plan" ? L.planDates(b).filter((d) => L.ym(d) === k).length * (L.num(b.amount) || 0) : L.amountFor(b, k);
+  function amountCell(b) {
+    if (b.type === "plan") return `${money2(L.num(b.amount))} <span class=muted>${b.sched === "monthly" ? "monthly" : "every 2 wks"}</span>`;
+    if (!L.okPattern(b.pattern)) return `${money2(L.num(b.amount))}${b.type === "debt" ? " <span class=muted>min</span>" : ""}`;
+    const n = nowYm(), today = todayCT(), dueNow = L.dueDate(today.getFullYear(), today.getMonth(), b.due), nk = dueNow >= today ? n : n + 1;
+    return `${money2(L.amountFor(b, nk))} <span class=muted>next (${monName(nk)})</span><div class="planline">then ${money2(L.amountFor(b, nk + 1))} · avg ${money2(L.avgAmount(b))}</div>`;
+  }
+  function aprCell(b) {
+    if (b.type === "plan") return "0%"; if (b.type !== "debt") return "–";
+    const a = L.aprOf(b); if (a.missing) return '<span class="red">add APR</span>';
+    return a.est ? `≈ ${a.apr}%<div class="planline">estimated from ${money2(L.num(b.intAmt))} interest</div>` : L.num(b.apr) + "%";
+  }
+  function planLine(b) {
+    const ds = L.planDates(b), left = L.planLeft(b);
+    return `Paid ${b.made} of ${b.total} · ${money2(L.num(b.amount))} each · ${money2(left)} left` + (ds.length ? ` · next ${shortD(ds[0])} · done ${shortD(ds[ds.length - 1])}` : "");
+  }
   function renderBills() {
-    const bs = [...S.bills].sort((a, b) => a.due - b.due);
+    const bs = S.bills.filter((b) => b.type !== "plan" || isActivePlan(b)).sort((a, b) => a.due - b.due), done = S.bills.filter((b) => b.type === "plan" && !isActivePlan(b));
+    $("donePlans").innerHTML = done.length ? '<p class="note">Finished plans: ' + done.map((b) => `${esc(b.name)} (${esc(b.provider || "")}, ${b.total} of ${b.total}) <button type="button" class="btn danger small" data-del="${b.id}">Remove</button>`).join(" · ") + "</p>" : "";
     if (!bs.length) { $("billList").innerHTML = '<p class="empty">No bills yet. Add your first one below.</p>'; return; }
-    const ds = debts();
-    $("billList").innerHTML = "<table><tr><th>Bill</th><th>Type</th><th class=num>Amount</th><th class=num>Due day</th><th class=num>Balance</th><th class=num>APR</th><th></th></tr>" +
-      bs.map((b) => `<tr><td>${esc(b.name)}</td><td><span class="tag ${b.type}">${b.type === "debt" ? "Debt" : "Fixed bill"}</span></td>
-        <td class=num>${money2(L.num(b.amount))}${b.type === "debt" ? ' <span class=muted>min</span>' : ""}</td><td class=num>${b.due}</td>
-        <td class=num>${b.type === "debt" ? money(L.num(b.balance)) : "–"}</td><td class=num>${b.type === "debt" ? L.num(b.apr) + "%" : "–"}</td>
-        <td><button type="button" class="btn ghost small" data-edit="${b.id}">Edit</button> <button type="button" class="btn danger small" data-del="${b.id}">Delete</button></td></tr>`).join("") +
-      `<tr><td><b>Total each month</b></td><td></td><td class=num><b>${money2(bs.reduce((t, b) => t + L.num(b.amount), 0))}</b></td><td></td><td class=num><b>${ds.length ? money(ds.reduce((t, b) => t + L.num(b.balance), 0)) : ""}</b></td><td></td><td></td></tr></table>`;
+    const ds = debts(), n = nowYm();
+    const tag = (b) => b.type === "plan" ? `<span class="tag plan">Plan · ${esc(b.provider || "Other")}</span>` : `<span class="tag ${b.type}">${b.type === "debt" ? "Debt" : "Fixed bill"}</span>`;
+    $("billList").innerHTML = "<table><tr><th>Bill</th><th>Type</th><th class=num>Amount</th><th class=num>Due</th><th class=num>Balance</th><th class=num>APR</th><th></th></tr>" +
+      bs.map((b) => `<tr><td>${esc(b.name)}${b.type === "plan" ? `<div class="planline">${planLine(b)}</div>` : ""}</td><td>${tag(b)}</td>
+        <td class=num>${amountCell(b)}</td><td class=num>${b.type === "plan" ? (L.planDates(b)[0] ? "next " + shortD(L.planDates(b)[0]) : "–") : "day " + b.due}</td>
+        <td class=num>${b.type === "debt" ? money(L.num(b.balance)) : b.type === "plan" ? money2(L.planLeft(b)) + " <span class=muted>left</span>" : "–"}</td><td class=num>${aprCell(b)}</td>
+        <td>${b.type === "plan" ? `<button type="button" class="btn small" data-planpaid="${b.id}">Mark paid</button> ` : ""}<button type="button" class="btn ghost small" data-edit="${b.id}">Edit</button> <button type="button" class="btn danger small" data-del="${b.id}">Delete</button></td></tr>`).join("") +
+      `<tr><td><b>Total this month</b></td><td></td><td class=num><b>${money2(bs.reduce((t, b) => t + billIn(b, n), 0))}</b></td><td></td><td class=num><b>${ds.length ? money(ds.reduce((t, b) => t + L.num(b.balance), 0)) : ""}</b></td><td></td><td></td></tr></table>`;
   }
 
   // ---------- paychecks ----------
@@ -185,9 +269,10 @@
   }
 
   // ---------- bill calendar ----------
-  function spendPerCheck() { const month = S.cats.reduce((t, c) => t + (L.num(c.limit) || 0), 0) + subTotal() - cancelTotal(); return month * 12 / (L.PER_YEAR[S.pay.sched] || 26); }
+  // monthly subscriptions are spread over paychecks; yearly ones land in full on the paycheck covering their renewal date
+  function spendPerCheck() { const month = S.cats.reduce((t, c) => t + (L.num(c.limit) || 0), 0) + S.subs.filter((x) => x.bill !== "yearly" && x.mark !== "cancel").reduce((t, x) => t + (L.num(x.amt) || 0), 0); return month * 12 / (L.PER_YEAR[S.pay.sched] || 26); }
   function renderCal() {
-    const w = L.paycheckWindows(S.pay, S.bills, 4);
+    const w = L.paycheckWindows(S.pay, S.bills, 4, S.subs.filter((x) => x.bill === "yearly" && x.mark !== "cancel"));
     if (!w.length) { $("calList").innerHTML = '<p class="empty">Add your paycheck on the Paychecks tab first.</p>'; return; }
     const sp = spendPerCheck();
     $("calList").innerHTML = w.map((p) => {
@@ -196,7 +281,7 @@
         <div class="split"><i style="width:${Math.min(100, budget / p.left * 100).toFixed(0)}%;background:var(--blue)"></i><i style="width:${Math.max(0, extra / p.left * 100).toFixed(0)}%;background:var(--green)"></i></div>` : "";
       return `<div class="card inner"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Payday ${fmt(p.date)} · ${money(p.amount)}</h3>
         <b class="${p.left >= 0 ? "green" : "red"}">Left after bills: ${money(p.left)}</b></div>${split}
-        <div class="scroll"><table>${p.due.length ? p.due.map((x) => `<tr><td>${fmt(x.date)}</td><td>${esc(x.bill.name)} <span class="tag ${x.bill.type}">${x.bill.type === "debt" ? "Debt" : "Fixed"}</span></td><td class=num>${money2(L.num(x.bill.amount))}</td></tr>`).join("")
+        <div class="scroll"><table>${p.due.length ? p.due.map((x) => `<tr><td>${fmt(x.date)}</td><td>${x.sub ? esc(x.sub.name) + ' <span class="tag yearly">Yearly renewal</span>' : esc(x.bill.name) + ` <span class="tag ${x.bill.type}">${x.bill.type === "debt" ? "Debt" : x.bill.type === "plan" ? "Plan · " + esc(x.bill.provider || "") : "Fixed"}</span>`}</td><td class=num>${money2(x.amt)}</td></tr>`).join("")
           : '<tr><td class="muted">No bills due in this window</td></tr>'}</table></div></div>`;
     }).join("");
   }
@@ -252,7 +337,7 @@
         const status = lim > 0 ? (() => { const l = lvl(r.now, lim); return `<span class="tag ${l}">${l === "over" ? "Over by " + money(r.now - lim) : l === "near" ? "Near budget" : "Under"}</span>`; })() : '<span class="muted">no budget</span>';
         return `<tr><td>${r.c ? esc(r.c.name) : "Other"}</td><td class=num>${money2(r.now)}</td><td class=num>${money2(r.last)}</td><td class="num ${d > 0 ? "red" : d < 0 ? "green" : "muted"}">${d > 0 ? "+" : d < 0 ? "−" : ""}${money2(Math.abs(d))}</td>
           <td class=num>${r.c ? `<input data-limit="${r.c.id}" value="${esc(r.c.limit)}" inputmode="decimal" aria-label="Budget for ${esc(r.c.name)}" placeholder="$">` : ""}</td><td>${status}</td></tr>`; }).join("") +
-      (st ? `<tr><td>Subscriptions <span class="muted">(from list)</span></td><td class=num>${money2(st)}</td><td class=num>${money2(st)}</td><td class="num muted">–</td><td class=num>${money2(st)}</td><td class="muted">–</td></tr>` : "") +
+      (st ? `<tr><td>Subscriptions &amp; monthly <span class="muted">(from list; yearly ÷12)</span></td><td class=num>${money2(st)}</td><td class=num>${money2(st)}</td><td class="num muted">–</td><td class=num>${money2(st)}</td><td class="muted">–</td></tr>` : "") +
       `<tr><td><b>Total</b></td><td class=num><b>${money2(tn + st)}</b></td><td class=num><b>${money2(tl + st)}</b></td><td></td><td class=num><b>${money2(tb + st)}</b></td><td></td></tr></table>`;
     const fc = foodCat();
     $("foodCard").hidden = !fc;
@@ -271,29 +356,47 @@
       : '<p class="empty">Nothing added this month yet.</p>';
   }
 
-  // ---------- subscriptions ----------
+  // ---------- subscriptions & monthly payments ----------
+  // Can cancel = here (monthly or yearly). Owe a balance = Bills (debt). A name that matches a bill gets a gentle warning (no double counting).
   const subf = $("subForm");
+  const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const inBills = (name) => { const n = norm(name); return n ? S.bills.find((b) => norm(b.name) === n) : null; };
+  function subFields() { const y = subf.bill.value === "yearly"; subf.querySelector(".subYearly").hidden = !y; subf.querySelector(".subMonthly").hidden = y; $("subAmtLbl").textContent = y ? "$ per year" : "$ per month"; }
+  function subWarn() { const b = inBills(subf.name.value); msg("subWarn", b ? "Already in Bills? \"" + b.name + "\" is there too; adding it here would count it twice in your monthly totals." : ""); }
+  subf.bill.addEventListener("change", subFields); subf.name.addEventListener("input", subWarn);
   subf.addEventListener("submit", (e) => {
-    e.preventDefault(); const name = subf.name.value.trim(), amt = pos(subf.amt.value), day = Number(subf.day.value);
+    e.preventDefault(); const name = subf.name.value.trim(), amt = pos(subf.amt.value), yearly = subf.bill.value === "yearly";
     if (!name) return msg("subMsg", "Type a name.", true);
-    if (!(amt > 0)) return msg("subMsg", "$ per month must be more than 0.", true);
-    if (!Number.isInteger(day) || day < 1 || day > 31) return msg("subMsg", "Renew day must be 1 to 31.", true);
-    S.subs.push({ id: uid(), name, amt, day, mark: "" }); subf.reset(); msg("subMsg", "Added " + name + "."); save(); renderAll();
+    if (!(amt > 0)) return msg("subMsg", (yearly ? "$ per year" : "$ per month") + " must be more than 0.", true);
+    let rec;
+    if (yearly) { const r = L.parseYmd(subf.renew.value); if (!r) return msg("subMsg", "Pick the next renewal date.", true); rec = { id: uid(), name, amt, bill: "yearly", renew: L.toYmd(r), day: r.getDate(), mark: "" }; }
+    else { const day = Number(subf.day.value); if (!Number.isInteger(day) || day < 1 || day > 31) return msg("subMsg", "Renew day must be 1 to 31.", true); rec = { id: uid(), name, amt, bill: "monthly", day, mark: "" }; }
+    const dup = inBills(name);
+    S.subs.push(rec); subf.reset(); subFields(); msg("subWarn", "");
+    msg("subMsg", "Added " + name + "." + (dup ? " Note: \"" + dup.name + "\" is also in Bills; delete one so it isn't counted twice." : "")); save(); renderAll();
   });
   $("subList").addEventListener("click", (e) => {
     const d = e.target.dataset;
     if (d.mark) { const x = S.subs.find((y) => y.id === d.mark); x.mark = x.mark === d.v ? "" : d.v; save(); renderAll(); }
     if (d.subdel) twoClick(e.target, () => { S.subs = S.subs.filter((y) => y.id !== d.subdel); save(); renderAll(); });
   });
+  const renewOn = (x) => { const r = L.parseYmd(x.renew); return r ? r.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""; };
   function renderSubs() {
-    const xs = [...S.subs].sort((a, b) => a.day - b.day);
-    $("subList").innerHTML = xs.length ? "<table><tr><th>Subscription</th><th class=num>$/month</th><th class=num>$/year</th><th class=num>Renews</th><th>Mark</th><th></th></tr>" +
-      xs.map((x) => `<tr><td>${esc(x.name)}</td><td class=num>${money2(L.num(x.amt))}</td><td class=num>${money2(L.num(x.amt) * 12)}</td><td class=num>day ${x.day}</td>
+    const xs = [...S.subs].sort((a, b) => (a.bill === "yearly") - (b.bill === "yearly") || a.day - b.day);
+    $("subList").innerHTML = xs.length ? "<table><tr><th>Name</th><th>Billing</th><th class=num>$/month</th><th class=num>$/year</th><th class=num>Renews</th><th>Mark</th><th></th></tr>" +
+      xs.map((x) => { const y = x.bill === "yearly", a = L.num(x.amt), dup = inBills(x.name);
+        return `<tr><td>${esc(x.name)}${dup ? '<div class="planline yellow">Already in Bills? Counted twice.</div>' : ""}</td><td>${y ? '<span class="tag yearly">Yearly</span>' : "Monthly"}</td>
+        <td class=num>${y ? "≈ " + money2(a / 12) : money2(a)}</td><td class=num>${money2(y ? a : a * 12)}</td><td class=num>${y ? renewOn(x) + " each year" : "day " + x.day}</td>
         <td><button type="button" class="pill keep${x.mark === "keep" ? " on" : ""}" data-mark="${x.id}" data-v="keep" aria-pressed="${x.mark === "keep"}">Keep</button> <button type="button" class="pill cancel${x.mark === "cancel" ? " on" : ""}" data-mark="${x.id}" data-v="cancel" aria-pressed="${x.mark === "cancel"}">Cancel</button></td>
-        <td><button type="button" class="btn danger small" data-subdel="${x.id}">Remove</button></td></tr>`).join("") + "</table>"
-      : '<p class="empty">No subscriptions yet. Add them below.</p>';
+        <td><button type="button" class="btn danger small" data-subdel="${x.id}">Remove</button></td></tr>`; }).join("") + "</table>"
+      : '<p class="empty">Nothing here yet. Add subscriptions and other monthly payments you could cancel below.</p>';
+    // reminder: yearly renewals this month
+    const n = nowYm(), m0 = L.fromYm(n), m1 = L.fromYm(n + 1);
+    const due = S.subs.filter((x) => x.bill === "yearly" && x.mark !== "cancel").flatMap((x) => L.renewalsBetween(x, m0, m1).map((d) => ({ x, d })));
+    $("subRenew").hidden = !due.length;
+    $("subRenew").innerHTML = due.length ? "<b>Renews this month:</b> " + due.map(({ x, d }) => `${esc(x.name)} ${money2(L.num(x.amt))} on ${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`).join(" · ") + " (full yearly charge)." : "";
     const t = subTotal(), c = cancelTotal();
-    $("subStats").innerHTML = xs.length ? `<div class="stat"><div class="muted">All subscriptions</div><div class="big">${money2(t)}/mo</div><div class="muted">${money2(t * 12)}/year</div></div>
+    $("subStats").innerHTML = xs.length ? `<div class="stat"><div class="muted">All (yearly counted ÷12)</div><div class="big">${money2(t)}/mo</div><div class="muted">${money2(t * 12)}/year</div></div>
       <div class="stat"><div class="muted">Marked Cancel</div><div class="big red">${money2(c)}/mo</div><div class="muted">${money2(c * 12)}/year</div></div>
       <div class="stat"><div class="muted">Left if you cancel those</div><div class="big">${money2(t - c)}/mo</div><div class="muted">${money2((t - c) * 12)}/year</div></div>` : "";
   }
@@ -375,10 +478,10 @@
     $("progBar").style.width = start > 0 ? (paid / start * 100).toFixed(1) + "%" : "0";
     const n = nowYm();
     $("hereLine").innerHTML = `<span class="yellow"><b>▶ You are here:</b></span> ${fmtYm(n)}` + (S.planStart != null ? ` · month ${n - S.planStart + 1} of your plan` : "") + ` · goal ${fmtYm(goalYm())}.`;
-    const k = L.toYm(n), done = new Set(S.paid[k] || []), bs = [...S.bills].sort((a, b) => a.due - b.due), d0 = L.fromYm(n);
+    const k = L.toYm(n), done = new Set(S.paid[k] || []), bs = S.bills.filter((b) => b.type !== "plan").sort((a, b) => a.due - b.due), d0 = L.fromYm(n);   // plans: Mark paid on Bills
     $("checkTitle").textContent = "Check off payments: " + d0.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-    $("checkList").innerHTML = bs.length ? "<table><tr><th>Paid</th><th>Bill</th><th class=num>Due</th><th class=num>Amount</th></tr>" + bs.map((b) => `<tr><td><input type="checkbox" data-paid="${b.id}" ${done.has(b.id) ? "checked" : ""} aria-label="Mark ${esc(b.name)} paid"></td><td>${esc(b.name)}</td><td class=num>${fmt(L.dueDate(d0.getFullYear(), d0.getMonth(), b.due))}</td><td class=num>${money2(L.num(b.amount))}</td></tr>`).join("") +
-      `<tr><td></td><td><b>Paid ${done.size} of ${bs.length}</b></td><td></td><td class=num><b>${money2(bs.filter((b) => done.has(b.id)).reduce((t, b) => t + L.num(b.amount), 0))}</b></td></tr></table>` : '<p class="empty">Add bills on the Bills tab.</p>';
+    $("checkList").innerHTML = bs.length ? "<table><tr><th>Paid</th><th>Bill</th><th class=num>Due</th><th class=num>Amount</th></tr>" + bs.map((b) => `<tr><td><input type="checkbox" data-paid="${b.id}" ${done.has(b.id) ? "checked" : ""} aria-label="Mark ${esc(b.name)} paid"></td><td>${esc(b.name)}</td><td class=num>${fmt(L.dueDate(d0.getFullYear(), d0.getMonth(), b.due))}</td><td class=num>${money2(L.amountFor(b, n))}</td></tr>`).join("") +
+      `<tr><td></td><td><b>Paid ${done.size} of ${bs.length}</b></td><td></td><td class=num><b>${money2(bs.filter((b) => done.has(b.id)).reduce((t, b) => t + L.amountFor(b, n), 0))}</b></td></tr></table>` : '<p class="empty">Add bills on the Bills tab.</p>';
     $("balBars").innerHTML = ds.length ? ds.map((d) => { const st = Math.max(L.num(d.orig) || 0, L.num(d.balance) || 0), b = L.num(d.balance) || 0;
       return `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(d.name)}</span><span class="muted">${money(b)} left of ${money(st)}</span></div><div class="bar"><i style="width:${st > 0 ? ((st - b) / st * 100).toFixed(0) : 0}%"></i></div></div>`; }).join("")
       : '<p class="empty">No debts yet.</p>';
@@ -410,6 +513,6 @@
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});   // works offline after the first visit
   }
 
-  showDebtFields(); renderAll();
+  showDebtFields(); subFields(); renderAll();
   if (PC) checkBackup(); else say(hasData(S) ? "Saved on this phone. Tap Sync to share with your PC." : "Nothing saved yet. Your numbers stay on this phone; Sync shares them with your PC.");
 })();

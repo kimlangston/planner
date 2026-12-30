@@ -44,7 +44,11 @@
   .btn { background:var(--blue); color:#000; border:0; border-radius:8px; padding:8px 14px; font:inherit; font-weight:700; cursor:pointer; }
   .btn.ghost { background:transparent; color:var(--text); border:1px solid var(--line); font-weight:500; }
   #syncBar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 18px 0; padding:10px 12px; border:1px solid var(--line); border-radius:10px; }
+  [hidden] { display:none !important; }   /* label.f is display:flex, which beat the hidden attribute */
   #syncBar[hidden] { display:none; } #syncMsg { flex-basis:100%; font-size:13px; }
+  .msg.warn { color:var(--yellow); } label.chk { flex-direction:row; align-items:center; gap:6px; } label.chk input { width:auto; }
+  .planline { font-size:13px; color:var(--muted); margin-top:2px; } .tag.plan { background:#2d2a4a; color:#c9b8ff; } .tag.yearly { background:#2a3a2a; color:#9fe0a0; }
+  .celebrate { color:var(--green); font-weight:700; }
   .btn.small { padding:3px 10px; font-size:13px; }
   .btn.danger { background:transparent; color:var(--red); border:1px solid var(--red); font-weight:500; }
   .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
@@ -81,7 +85,7 @@
   <button type="button" data-t="pay">Paychecks</button>
   <button type="button" data-t="cal">Bill calendar</button>
   <button type="button" data-t="spend">Spending</button>
-  <button type="button" data-t="subs">Subscriptions</button>
+  <button type="button" data-t="subs">Subscriptions &amp; monthly</button>
   <button type="button" data-t="first">Which debt first</button>
   <button type="button" data-t="date">Debt-free date</button>
   <button type="button" data-t="prog">Progress</button>
@@ -93,15 +97,25 @@
   <div class="card"><h3 id="billFormTitle">Add a bill</h3>
     <form id="billForm" class="form" autocomplete="off">
       <label class="f">Name<input name="name" maxlength="60" required></label>
-      <label class="f">Type<select name="type"><option value="fixed">Fixed bill</option><option value="debt">Debt</option></select></label>
-      <label class="f"><span id="amtLbl">Amount $</span><input name="amount" inputmode="decimal" required></label>
-      <label class="f">Due day (1-31)<input name="due" inputmode="numeric" required></label>
+      <label class="f">Type<select name="type"><option value="fixed">Fixed bill</option><option value="debt">Debt</option><option value="plan">Installment plan (Klarna, Afterpay, Affirm…)</option></select></label>
+      <label class="f planOnly">Provider<select name="provider"><option>Klarna</option><option>Afterpay</option><option>Affirm</option><option>Other</option></select></label>
+      <label class="f"><span id="amtLbl">Amount $</span><input name="amount" inputmode="decimal"></label>
+      <label class="f notPlan">Due day (1-31)<input name="due" inputmode="numeric"></label>
+      <label class="f notPlan chk"><input type="checkbox" name="alt"> Amount changes by month</label>
+      <label class="f altOnly">Amounts in order $ (e.g. 200, 400)<input name="pattern" inputmode="decimal" placeholder="200, 400"></label>
+      <label class="f altOnly">First amount is in (month)<input name="patStart" type="month"></label>
       <label class="f debtOnly">Balance $<input name="balance" inputmode="decimal"></label>
-      <label class="f debtOnly">APR %<input name="apr" inputmode="decimal"></label>
+      <label class="f debtOnly">APR %<input name="apr" inputmode="decimal" placeholder="if you know it"></label>
+      <label class="f debtOnly">or interest charged last month $<input name="intAmt" inputmode="decimal" placeholder="from your statement"></label>
+      <label class="f planOnly">Total payments<input name="total" inputmode="numeric" placeholder="4"></label>
+      <label class="f planOnly">Payments made so far<input name="made" inputmode="numeric" placeholder="0"></label>
+      <label class="f planOnly">How often<select name="psched"><option value="biweekly">Every 2 weeks</option><option value="monthly">Monthly</option></select></label>
+      <label class="f planOnly">Next payment date<input name="next" type="date"></label>
       <div class="row"><button class="btn" type="submit" id="billSubmit">Add bill</button><button class="btn ghost" type="button" id="billCancel" hidden>Cancel edit</button></div>
     </form>
     <div class="msg" id="billMsg"></div>
-    <p class="note">For a debt, the amount is its minimum payment. When a statement comes, click Edit and type the new balance.</p>
+    <p class="note">For a debt, the amount is its minimum payment. When a statement comes, click Edit and type the new balance. No APR? Type last month's interest charge instead (use the balance from that same statement for the best estimate). Installment plans: one per purchase; click Mark paid after each payment.</p>
+    <div id="donePlans"></div>
   </div>
 </section>
 
@@ -149,17 +163,22 @@
 </section>
 
 <section id="subs">
-  <div class="card"><h2>Subscriptions</h2><div class="scroll" id="subList"></div>
+  <div class="card"><h2>Subscriptions &amp; monthly payments</h2>
+    <p class="muted" style="margin-top:0"><b>Can cancel = here</b> (App Store, iCloud, streaming, gym, memberships) · <b>owe a balance = Bills (debt)</b> (Klarna, Afterpay, Affirm, loans).</p>
+    <p class="note" id="subRenew" hidden></p>
+    <div class="scroll" id="subList"></div>
     <div class="row" style="margin-top:12px" id="subStats"></div>
     <p class="note">Marking Cancel doesn't cancel anything. You cancel with the company, then click Remove here.</p></div>
-  <div class="card"><h3>Add a subscription</h3>
+  <div class="card"><h3>Add a subscription or monthly payment</h3>
     <form id="subForm" class="form" autocomplete="off">
       <label class="f">Name<input name="name" maxlength="60" required></label>
-      <label class="f">$ per month<input name="amt" inputmode="decimal" required></label>
-      <label class="f">Renews on day<input name="day" inputmode="numeric" required></label>
+      <label class="f">Billing<select name="bill"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>
+      <label class="f"><span id="subAmtLbl">$ per month</span><input name="amt" inputmode="decimal" required></label>
+      <label class="f subMonthly">Renews on day<input name="day" inputmode="numeric"></label>
+      <label class="f subYearly" hidden>Next renewal date<input name="renew" type="date"></label>
       <button class="btn" type="submit">Add subscription</button>
     </form>
-    <div class="msg" id="subMsg"></div></div>
+    <div class="msg" id="subMsg"></div><div class="msg warn" id="subWarn"></div></div>
 </section>
 
 <section id="first">

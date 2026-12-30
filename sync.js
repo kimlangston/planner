@@ -52,7 +52,9 @@
     }
     const keys = new Set([...fieldKeys(a), ...fieldKeys(b), ...Object.keys(a.fu || {}), ...Object.keys(b.fu || {})]);
     for (const k of keys) {
-      const ta = (a.fu || {})[k] != null ? a.fu[k] : A, tb = (b.fu || {})[k] != null ? b.fu[k] : B;
+      // no stamp AND no value = that copy never had it (time 0), so it can't wipe the other side's
+      const ta = (a.fu || {})[k] != null ? a.fu[k] : getF(a, k) === undefined ? 0 : A,
+            tb = (b.fu || {})[k] != null ? b.fu[k] : getF(b, k) === undefined ? 0 : B;
       const useB = tb > ta;
       setF(out, k, getF(useB ? b : a, k)); out.fu[k] = Math.max(ta, tb);
     }

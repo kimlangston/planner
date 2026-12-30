@@ -64,6 +64,7 @@
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { say("Not saved in this browser (storage full or blocked).", true); return; }
     if (PC) { clearTimeout(bkTimer); bkTimer = setTimeout(backup, 500); } else say("Saved on this phone " + ctTime(S.savedAt) + ". Tap Sync to share with your PC.");
   }
+  const syncWarn = (j) => { if (j && j.syncError) say("Saved on this PC, but sync was skipped: " + (j.syncError === "SYNC_WOULD_EMPTY" ? "the sync file would have emptied your planner, so your numbers here were kept." : j.syncError === "SYNC_FILE_UNREADABLE" ? "the sync file couldn't be read (still downloading?), nothing changed. Try again in a minute." : j.syncError + "."), true); };
   async function backup() {
     try {
       const r = await fetch("/api/data", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(S) });
@@ -72,6 +73,7 @@
       else if (r.ok && j.ok) say("Backed up on this PC " + ctTime(j.savedAt) + ".");
       else if (r.status === 409 && j.saved) { keep(j.saved); renderAll(); say("A newer copy was on this PC, so it's shown now."); }
       else say("Backup not saved (" + (j.error || r.status) + "). Your numbers are still in this browser.", true);
+      syncWarn(j);
     } catch { say("Backup not saved (open it with the Debt Planner icon). Your numbers are still in this browser.", true); }
   }
   async function checkBackup() {
@@ -81,6 +83,7 @@
       else if (hasData(S) && (!b || S.savedAt > b.savedAt)) backup();
       else if (b) say("Backed up on this PC " + ctTime(b.savedAt) + ".");
       else say("Nothing saved yet. Your numbers save here and on this PC as you type.");
+      syncWarn(j);
     } catch { say("Backup not checked (open it with the Debt Planner icon). Your numbers are still in this browser.", true); }
   }
 

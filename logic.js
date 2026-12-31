@@ -129,6 +129,13 @@
   }
 
   // Extra $/month (on top of minimums) needed to be debt-free by goalYm. null = no debts; Infinity = not possible in 50 years.
+  // Snowball vs Avalanche facts (same money in both). null = a plan is stuck. Facts only; the pick stays hers.
+  function compareFacts(sb, av) {
+    if (!sb || !av || sb.stuck || av.stuck || !sb.order.length) return null;
+    if (sb.order.map((o) => o.id).join() === av.order.map((o) => o.id).join()) return { same: true };
+    const first = (p) => Math.min(...p.order.map((o) => o.paidOffYm).filter((v) => v != null));
+    return { same: false, interest: Math.round(sb.interest - av.interest), months: first(av) - first(sb) };
+  }
   function extraNeeded(debts, order, startYm, goalYm, pin) {
     if (!debts.some((d) => num(d.balance) > 0)) return null;
     const ok = (x) => { const r = simulate(debts, order, x, startYm, pin); return !r.stuck && r.endYm <= goalYm; };
@@ -144,7 +151,7 @@
     const r = apr / 1200; return r === 0 ? balance / months : balance * r / (1 - Math.pow(1 + r, -months));
   }
 
-  const api = { num, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, extraNeeded, paymentFor, DAY,
+  const api = { num, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, compareFacts, extraNeeded, paymentFor, DAY,
     okPattern, amountFor, avgAmount, parsePattern, aprOf, subMonthly, renewalsBetween, nextRenewal, planLeftN, planLeft, planDates, planPaid, planMonthly, PLAN_PER_YEAR };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.DPL = api;
 })(typeof self !== "undefined" ? self : this);

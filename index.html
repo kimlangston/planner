@@ -47,6 +47,8 @@
   [hidden] { display:none !important; }   /* label.f is display:flex, which beat the hidden attribute */
   #syncBar[hidden] { display:none; } #syncMsg { flex-basis:100%; font-size:13px; }
   input[type=date], input[type=month], select { color-scheme: dark; }   /* light calendar icon + pickers on the dark page */
+  .facts { font-weight:600; margin:0 0 12px; } .facts:empty { display:none; }
+  #targetTable tr.total td { font-weight:700; border-top:2px solid var(--line, #444); }
   .ymp { display:flex; gap:6px; } .ymp select { width:auto; }
   .msg.warn { color:var(--yellow); } label.chk { flex-direction:row; align-items:center; gap:6px; } label.chk input { width:auto; }
   .planline { font-size:13px; color:var(--muted); margin-top:2px; } .tag.plan { background:#2d2a4a; color:#c9b8ff; } .tag.yearly { background:#2a3a2a; color:#9fe0a0; }
@@ -187,6 +189,7 @@
   <div class="card"><h2>Which debt first: compare, then you pick</h2>
     <p class="muted" style="margin-top:0">Same money in both: minimums + <b id="extraLbl1"></b>/month extra (set on Debt-free date). When a debt is paid off, its minimum rolls to the next one.</p>
     <div class="form" style="margin-bottom:12px"><label class="f">Pin a debt to go first (optional)<select id="pinSel"></select></label></div>
+    <p id="compareFacts" class="facts"></p>
     <div class="two" id="compare"></div>
   </div>
 </section>
@@ -194,7 +197,7 @@
 <section id="date">
   <div class="card"><h2>Debt-free date vs your goal</h2>
     <div class="form">
-      <label class="f">Your goal: debt-free by<span id="goal"></span></label>
+      <label class="f">Your goal: debt-free by<span id="goal"></span><span class="msg" id="goalMsg"></span></label>
       <label class="f">Extra $ per month on top of minimums<input id="extraNum" inputmode="decimal"></label>
     </div>
     <input type="range" id="extra" min="0" max="2000" step="25" aria-label="Extra per month" style="margin-top:10px">

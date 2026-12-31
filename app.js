@@ -267,13 +267,15 @@
   }
 
   // ---------- paychecks ----------
-  function readPay() {
+  function readPay(e) {
     const amt = $("payAmt").value.trim(), a = pos(amt);
     if (amt && !Number.isFinite(a)) return msg("payMsg", "Paycheck must be a number.", true);
     const nx = $("payNext").value;
     // while typing: a half-filled box (badInput) or a half-typed year (Chrome sends 0002, 0020, 0202 on the way to 2027) = wait, save nothing
-    if ($("payNext").validity.badInput || (nx && !L.parseYmd(nx))) return;
-    S.pay = { sched: $("paySched").value, amount: amt ? a : "", next: nx }; msg("payMsg", ""); save(); renderAll();
+    const half = $("payNext").validity.badInput || (nx && !L.parseYmd(nx));
+    if (half && e && e.target === $("payNext")) return;   // still typing the date: wait
+    S.pay = { sched: $("paySched").value, amount: amt ? a : "", next: half ? S.pay.next : nx };
+    msg("payMsg", half ? `Saved. Next payday wasn't a full date, so it stays ${S.pay.next ? L.parseYmd(S.pay.next).toLocaleDateString("en-US") : "blank"}.` : ""); save(); renderAll();
   }
   ["paySched", "payNext"].forEach((id) => $(id).addEventListener("change", readPay));
   $("payAmt").addEventListener("change", readPay);
@@ -426,8 +428,12 @@
     $("extraLbl1").textContent = money(x);
     $("pinSel").innerHTML = '<option value="">None (follow the plan)</option>' + ds.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join("");
     $("pinSel").value = ds.some((d) => d.id === S.pin) ? S.pin : "";
-    if (!ds.some((d) => L.num(d.balance) > 0)) { $("compare").innerHTML = '<p class="empty">Add your debts on the Bills tab (type: Debt, with balance and APR) to compare.</p>'; return; }
+    if (!ds.some((d) => L.num(d.balance) > 0)) { $("compareFacts").textContent = ""; $("compare").innerHTML = '<p class="empty">Add your debts on the Bills tab (type: Debt, with balance and APR) to compare.</p>'; return; }
     const desc = { snowball: "Smallest balance first", avalanche: "Highest APR first" };
+    const f = L.compareFacts(L.simulate(ds, "snowball", x, nowYm(), S.pin), L.simulate(ds, "avalanche", x, nowYm(), S.pin)), mo = (n) => n + (n === 1 ? " month" : " months");
+    $("compareFacts").textContent = !f ? "" : f.same ? "Both plans pay your debts in the same order here, so the dates and interest are the same."
+      : [f.interest > 0 ? `Avalanche saves ${money(f.interest)} more interest` : f.interest < 0 ? `Snowball saves ${money(-f.interest)} more interest` : "Both plans cost the same interest",
+         f.months > 0 ? `Snowball pays off your first debt ${mo(f.months)} sooner` : f.months < 0 ? `Avalanche pays off your first debt ${mo(-f.months)} sooner` : "Both pay off a first debt in the same month"].join(" · ");
     $("compare").innerHTML = ["snowball", "avalanche"].map((k) => {
       const p = L.simulate(ds, k, x, nowYm(), S.pin), on = S.plan === k;
       return `<div class="card inner" style="${on ? "border-color:var(--blue)" : ""}"><h3>${k === "snowball" ? "Snowball" : "Avalanche"}</h3><div class="muted">${desc[k]}${S.pin ? " (your pinned debt first)" : ""}</div>
@@ -437,11 +443,22 @@
     }).join("");
   }
 
+  // TOTAL row under "Target a specific debt"
+  let tot = null;
+  function totalRow(p) {
+    if (!tot || !tot.rows) return "";
+    const needTxt = !tot.targeted ? "–" : money(tot.need) + (tot.targeted < tot.rows ? ` <span class="muted">for ${tot.targeted} of ${tot.rows}</span>` : "") + (tot.passed ? ` <span class="red">+ ${tot.passed} passed</span>` : "");
+    const hit = !tot.targeted || !p ? "" : tot.allHit ? '<span class="tag ok">Yes</span>' : '<span class="tag over">No</span>';
+    return `<tr class="total"><td>TOTAL</td><td class=num>${money(tot.bal)}</td><td></td><td class=num>${needTxt}</td><td class=num>${p ? (tot.latest === Infinity ? "–" : fmtYm(tot.latest)) : ""}</td><td>${hit}</td><td></td></tr>`;
+  }
+
   // ---------- debt-free date ----------
   function setExtra(v) { const n = pos(v); S.extra = Number.isFinite(n) ? Math.min(n, 100000) : 0; save(); renderAll(); }
   $("extra").addEventListener("input", (e) => setExtra(e.target.value));
   $("extraNum").addEventListener("change", (e) => setExtra(e.target.value));
-  $("goal").addEventListener("change", () => { const v = ymRead($("goal").firstElementChild); if (v && L.parseYm(v) != null) { S.goal = v; save(); renderAll(); } });
+  $("goal").addEventListener("change", () => { const v = ymRead($("goal").firstElementChild);
+    if (v && L.parseYm(v) != null) { S.goal = v; msg("goalMsg", ""); save(); renderAll(); }
+    else if (v === "") { msg("goalMsg", `Goal kept: ${fmtYm(L.parseYm(S.goal))}. Pick a month and a year to change it.`); $("goal").innerHTML = ymPick("", S.goal, thisYear(), thisYear() + 10, "Goal"); } });
   $("targetTable").addEventListener("change", (e) => {
     const w = e.target.closest("[data-tgt]"); if (!w) return; const id = w.dataset.tgt, v = ymRead(w);
     if (v === null) return;   // only month or only year picked so far: wait for the other
@@ -473,16 +490,20 @@
       } else $("cutBox").innerHTML = '<h3>Cut spending → put it on debt</h3><p class="muted" style="margin:0">Mark subscriptions Cancel or set a food delivery target to see how much sooner.</p>';
     }
     const p = S.plan ? L.simulate(ds, S.plan, x, n, S.pin) : null;
+    tot = { bal: 0, need: 0, targeted: 0, passed: 0, rows: 0, latest: null, allHit: true };
     $("targetTable").innerHTML = "<table><tr><th>Debt</th><th class=num>Balance</th><th>Paid off by</th><th class=num>Needs per month</th><th class=num>Your plan pays it off</th><th>Hits it?</th><th></th></tr>" +
       ds.filter((d) => L.num(d.balance) > 0).map((d) => {
         const t = S.targets[d.id] || "", tk = L.parseYm(t), months = tk == null ? null : tk - n + 1;
         const need = months == null ? null : L.paymentFor(d.balance, d.apr, months);
         const planYm = p ? (p.order.find((o) => o.id === d.id) || {}).paidOffYm : null;
         const hits = tk == null || !p ? "" : planYm != null && planYm <= tk ? '<span class="tag ok">Yes</span>' : '<span class="tag over">No</span>';
+        tot.bal += L.num(d.balance); tot.rows++;
+        if (tk != null) { tot.targeted++; if (need === Infinity) tot.passed++; else tot.need += need; if (!(p && planYm != null && planYm <= tk)) tot.allHit = false; }
+        if (p) tot.latest = planYm == null || tot.latest === Infinity ? Infinity : Math.max(tot.latest ?? planYm, planYm);
         return `<tr><td>${esc(d.name)}</td><td class=num>${money(L.num(d.balance))}</td><td>${ymPick(`data-tgt="${d.id}"`, t, thisYear(), thisYear() + 10, "Paid off by for " + d.name)}</td>
           <td class=num>${need == null ? "–" : need === Infinity ? '<span class="red">that month has passed; pick a later one</span>' : money(need)}</td><td class=num>${p ? fmtYm(planYm) : '<span class="muted">pick a plan</span>'}</td><td>${hits}</td>
           <td><button type="button" class="btn ${S.pin === d.id ? "" : "ghost "}small" data-pinme="${d.id}">${S.pin === d.id ? "Pinned first" : "Pin first"}</button></td></tr>`;
-      }).join("") + "</table>";
+      }).join("") + totalRow(p) + "</table>";
   }
 
   // ---------- progress ----------

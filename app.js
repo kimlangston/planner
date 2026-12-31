@@ -18,7 +18,7 @@
 
   // fixed ids so the PC and the phone start with the SAME default categories (no doubles after the first sync)
   const DEFAULT_CATS = () => [["defgroceries", "Groceries"], ["deffooddelivery", "Food delivery", true], ["defgas", "Gas"], ["defshopping", "Shopping"], ["deffun01", "Fun"]].map(([id, name, food]) => ({ id, name, limit: "", food: !!food }));
-  const blank = () => ({ v: 1, savedAt: 0, bills: [], pay: { sched: "biweekly", amount: "", next: "" }, cats: DEFAULT_CATS(), spend: [], subs: [], pays: [],
+  const blank = () => ({ v: 1, savedAt: 0, bills: [], pay: { sched: "biweekly", amount: "", next: "" }, cats: DEFAULT_CATS(), spend: [], subs: [], pays: [], reads: [],
     foodTarget: "", extra: 0, plan: "", pin: "", goal: "2027-12", targets: {}, paid: {}, planStart: null });
   // Accept a saved copy, filling anything missing (belt and braces; the CSP already blocks scripts): only known
   // types/marks, only ids shaped like uid(), whole-number days, so nothing odd from a file ever reaches innerHTML.
@@ -50,10 +50,13 @@
     const billIds = new Set(bills.map((x) => x.id));
     const pays = arr(o.pays).filter((x) => billIds.has(x.bill) && L.parseYm(x.ym) != null && L.num(x.amt) > 0 && Number.isFinite(x.t))
       .map((x) => ({ id: x.id, ...(x.u !== undefined ? { u: x.u } : {}), bill: x.bill, ym: x.ym, amt: Math.round(L.num(x.amt) * 100) / 100, t: x.t }));
+    // reads = days the 2027 Planner passage was marked read; one fixed id per day ("rd" + yyyymmdd), so PC + phone never double a day
+    const reads = arr(o.reads).filter((x) => L.parseYmd(x.d) && x.id === "rd" + String(x.d).replace(/-/g, ""))
+      .map((x) => ({ id: x.id, ...(x.u !== undefined ? { u: x.u } : {}), d: x.d }));
     const targets = {}; if (o.targets && typeof o.targets === "object") for (const [k, v] of Object.entries(o.targets)) if (billIds.has(k) && L.parseYm(v) != null) targets[k] = v;
     const paid = {}; if (o.paid && typeof o.paid === "object") for (const [k, v] of Object.entries(o.paid)) if (/^\d{4}-\d{2}$/.test(k) && Array.isArray(v)) paid[k] = v.filter((x) => billIds.has(x));
     const pay = { ...b.pay, ...(o.pay && typeof o.pay === "object" ? o.pay : {}) }; if (!L.PER_YEAR[pay.sched]) pay.sched = "biweekly"; if (!L.parseYmd(pay.next)) pay.next = "";
-    return { ...b, bills, cats, spend, subs, pays, pay, targets, paid,
+    return { ...b, bills, cats, spend, subs, pays, reads, pay, targets, paid,
       foodTarget: Number.isFinite(L.num(o.foodTarget)) ? L.num(o.foodTarget) : "", extra: Math.max(0, L.num(o.extra) || 0),
       plan: o.plan === "snowball" || o.plan === "avalanche" ? o.plan : "", pin: billIds.has(o.pin) ? o.pin : "",
       goal: L.parseYm(o.goal) != null ? o.goal : b.goal, planStart: Number.isInteger(o.planStart) ? o.planStart : null, savedAt: Number(o.savedAt) || 0,
@@ -128,12 +131,40 @@
   }
   const msg = (id, t, bad) => { const m = $(id); m.textContent = t || ""; m.classList.toggle("bad", !!bad); };
 
-  // ---------- tabs ----------
-  $("tabs").addEventListener("click", (e) => {
-    const t = e.target.dataset.t; if (!t) return;
+  // ---------- tabs (phones: the same tabs as one "Menu" picker) ----------
+  function showTab(t) {
     document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
     document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === t));
-  });
+    $("tabMenu").value = t;
+  }
+  $("tabMenu").innerHTML = [...document.querySelectorAll("#tabs button")].map((b) => `<option value="${b.dataset.t}">${esc(b.textContent)}</option>`).join("");
+  $("tabs").addEventListener("click", (e) => { const t = e.target.dataset.t; if (t) showTab(t); });
+  $("tabMenu").addEventListener("change", (e) => { showTab(e.target.value); window.scrollTo(0, 0); });
+
+  // ---------- phones: every table reads as stacked cards (no sideways scrolling) ----------
+  // Each cell gets its column name (data-label); the first text column is the card title, the first number column its key number,
+  // cells that only hold buttons are the actions line. CSS (<=600 px) does the rest; on the PC the tables are unchanged.
+  function cardify(root) {
+    for (const tbl of root.querySelectorAll("table:not(.checkT)")) {
+      const head = tbl.querySelector("tr th") ? [...tbl.querySelector("tr").children].map((th) => th.textContent.trim()) : null;
+      tbl.classList.add("cards");
+      for (const tr of tbl.querySelectorAll("tr")) {
+        if (tr.querySelector("th")) { tr.classList.add("head"); continue; }
+        const tds = [...tr.children]; let title = -1, key = -1;
+        tds.forEach((td, i) => {
+          const h = head ? head[i] || "" : "", onlyBtns = td.querySelector("button") && !td.textContent.replace(/\s+/g, "").replace([...td.querySelectorAll("button")].map((b) => b.textContent.replace(/\s+/g, "")).join(""), "");
+          td.classList.remove("c-title", "c-key", "c-act", "c-n");
+          if (h && !onlyBtns) td.dataset.label = h; else delete td.dataset.label;
+          if (onlyBtns) td.classList.add("c-act");
+          else if (h === "#") td.classList.add("c-n");
+          else if (title < 0 && !td.classList.contains("num") && (head || tds.length < 3 || i > 0)) { title = i; td.classList.add("c-title"); }
+          else if (key < 0 && td.classList.contains("num")) { key = i; td.classList.add("c-key"); }
+        });
+        if (title < 0 && tds[0]) tds[0].classList.add("c-title");
+      }
+    }
+  }
+  new MutationObserver(() => cardify(document.querySelector("main"))).observe(document.querySelector("main"), { childList: true, subtree: true });
 
   // ---------- Month + Year dropdowns (Chrome's month box took a half-typed year: "December 0002") ----------
   const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -559,14 +590,53 @@
     $("hereLine").innerHTML = `<span class="yellow"><b>▶ You are here:</b></span> ${fmtYm(n)}` + (S.planStart != null ? ` · month ${n - S.planStart + 1} of your plan` : "") + ` · goal ${fmtYm(goalYm())}.`;
     const k = L.toYm(n), done = new Set(S.paid[k] || []), bs = S.bills.filter((b) => b.type !== "plan").sort((a, b) => a.due - b.due), d0 = L.fromYm(n);   // plans: Mark paid on Bills
     $("checkTitle").textContent = "Check off payments: " + d0.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-    $("checkList").innerHTML = bs.length ? "<table><tr><th>Paid</th><th>Bill</th><th class=num>Due</th><th class=num>Amount</th></tr>" + bs.map((b) => `<tr><td><input type="checkbox" data-paid="${b.id}" ${done.has(b.id) ? "checked" : ""} aria-label="Mark ${esc(b.name)} paid"></td><td>${esc(b.name)}${lowerCell(b, k, done.has(b.id), n)}</td><td class=num>${fmt(L.dueDate(d0.getFullYear(), d0.getMonth(), b.due))}</td><td class=num>${money2(L.amountFor(b, n))}</td></tr>`).join("") +
+    $("checkList").innerHTML = bs.length ? "<table class=\"checkT\"><tr><th>Paid</th><th>Bill</th><th class=num>Due</th><th class=num>Amount</th></tr>" + bs.map((b) => `<tr><td class="c-chk"><input type="checkbox" data-paid="${b.id}" ${done.has(b.id) ? "checked" : ""} aria-label="Mark ${esc(b.name)} paid"></td><td class="c-name"><span class="nm">${esc(b.name)}</span>${lowerCell(b, k, done.has(b.id), n)}</td><td class="num c-due">${fmt(L.dueDate(d0.getFullYear(), d0.getMonth(), b.due))}</td><td class="num c-amt">${money2(L.amountFor(b, n))}</td></tr>`).join("") +
       `<tr><td></td><td><b>Paid ${done.size} of ${bs.length}</b></td><td></td><td class=num><b>${money2(bs.filter((b) => done.has(b.id)).reduce((t, b) => t + L.amountFor(b, n), 0))}</b></td></tr></table>` : '<p class="empty">Add bills on the Bills tab.</p>';
     $("balBars").innerHTML = ds.length ? ds.map((d) => { const st = Math.max(L.num(d.orig) || 0, L.num(d.balance) || 0), b = L.num(d.balance) || 0;
       return `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(d.name)}</span><span class="muted">${money(b)} left of ${money(st)}</span></div><div class="bar"><i style="width:${st > 0 ? ((st - b) / st * 100).toFixed(0) : 0}%"></i></div></div>`; }).join("")
       : '<p class="empty">No debts yet.</p>';
   }
 
-  function renderAll() { renderBills(); renderPay(); renderCal(); renderSpend(); renderSubs(); renderFirst(); renderDate(); renderProg(); }
+  // ---------- 2027 Planner: Today (daily passage + streak); Dark/Light remembered on this device only ----------
+  const THEME = "debtPlanner.theme27";
+  function p27Theme(m) {
+    m = m === "light" ? "light" : "dark"; $("p27").classList.toggle("light", m === "light");
+    document.querySelectorAll("#p27Theme button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.m === m)));
+    try { localStorage.setItem(THEME, m); } catch {}
+  }
+  const readSet = () => new Set(S.reads.map((x) => x.d));
+  function streak(set, today) {   // days in a row ending today, or ending yesterday if today isn't marked yet
+    const d = new Date(today); if (!set.has(L.toYmd(d))) d.setDate(d.getDate() - 1);
+    let n = 0; while (set.has(L.toYmd(d))) { n++; d.setDate(d.getDate() - 1); } return n;
+  }
+  function renderP27() {
+    const now = todayCT(), y = now.getFullYear(), early = y < 2027;
+    const day = early ? new Date(2027, 0, 1) : now, key = L.toYmd(day);
+    const md = key.slice(5) === "02-29" ? "02-28" : key.slice(5), p = (window.DPP && DPP.days[md]) || null;
+    const doy = Math.round((Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) - Date.UTC(day.getFullYear(), 0, 1)) / 864e5) + 1;
+    const set = readSet(), done = set.has(key), st = early ? 0 : streak(set, now);
+    const yr = [...set].filter((d) => d.startsWith(day.getFullYear() + "-")).length;
+    $("p27Date").textContent = early ? "Starts Fri · Jan 1 2027" : day.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }).replace(/,/g, " ·");
+    $("p27Day").textContent = "DAY " + String(doy).padStart(2, "0");
+    $("p27Streak").textContent = st;
+    $("p27Ref").textContent = p ? (early ? "Jan 1 passage · " : "Today's passage · ") + p.ref + " (KJV)" : "Today's passage";
+    $("p27Text").textContent = p ? p.text : "Passage not found.";
+    $("p27Theme2").textContent = p ? DPP_MONTH(day) + " theme: " + p.theme : "";
+    const b = $("p27Read"); b.disabled = early; b.setAttribute("aria-pressed", String(done));
+    b.textContent = early ? "Opens Jan 1" : done ? "✓ Read today (tap to undo)" : "📖 Mark today read";
+    $("p27Count").textContent = early ? "365 passages, one a day." : yr + " of 365 read this year.";
+  }
+  const DPP_MONTH = (d) => d.toLocaleDateString("en-US", { month: "long" });
+  $("p27Read").addEventListener("click", () => {
+    const now = todayCT(); if (now.getFullYear() < 2027) return;
+    const d = L.toYmd(now), id = "rd" + d.replace(/-/g, "");
+    if (S.reads.some((x) => x.id === id)) S.reads = S.reads.filter((x) => x.id !== id); else S.reads = [...S.reads, { id, d }];
+    save(); renderP27();
+  });
+  $("p27Theme").addEventListener("click", (e) => { const m = e.target.closest("button")?.dataset.m; if (m) p27Theme(m); });
+  { let m = "dark"; try { m = localStorage.getItem(THEME) || "dark"; } catch {} p27Theme(m); }
+
+  function renderAll() { renderBills(); renderPay(); renderCal(); renderSpend(); renderSubs(); renderFirst(); renderDate(); renderProg(); renderP27(); }
   // ---------- phone: Sync (1 = open the sync file from OneDrive, 2 = save it back) ----------
   async function syncOpen(file) {
     try {

@@ -34,6 +34,10 @@
     const bills = arr(o.bills).filter((x) => (x.type === "debt" || x.type === "fixed" || x.type === "plan") && day(x.due) != null).map((x) => {
       const y = { ...x, due: day(x.due), name: String(x.name ?? "") };
       if (!L.okPattern(y.pattern)) { delete y.pattern; delete y.patStart; } else if (L.parseYm(y.patStart) == null) y.patStart = "";
+      // one-time (a fixed bill with its date) and split payments; typed parts never mix with by-month amounts
+      if (y.once !== undefined) { const od = y.type === "fixed" && L.parseYmd(y.once); if (od) { y.due = od.getDate(); delete y.split; delete y.pattern; delete y.patStart; } else delete y.once; }
+      if (y.split !== undefined && (y.type === "plan" || !L.okSplit(y.split) || (y.split.parts && y.pattern))) delete y.split;
+      else if (y.split) y.split = y.split.parts ? { n: y.split.n, parts: y.split.parts.map((p) => ({ amt: Math.round(p.amt * 100) / 100, day: p.day })) } : { n: y.split.n };
       if (y.intAmt !== undefined && !(Number.isFinite(y.intAmt) && y.intAmt >= 0)) y.intAmt = "";
       if (y.type === "plan") {
         y.provider = ["Klarna", "Afterpay", "Affirm", "Other"].includes(y.provider) ? y.provider : "Other";
@@ -64,9 +68,9 @@
     const plan27 = arr(o.plan27).filter((x) => Object.hasOwn(K27, x.k) && K27[x.k][0].test(x.id)).map((x) => { const [, lk, n, tf] = K27[x.k], y = { id: x.id, ...uk(x), k: x.k };
       if (lk) y[lk] = sl(x[lk], n); for (const f of tf) y[f] = txt(x[f], 1500); return y; });
     const targets = {}; if (o.targets && typeof o.targets === "object") for (const [k, v] of Object.entries(o.targets)) if (billIds.has(k) && L.parseYm(v) != null) targets[k] = v;
-    const paid = {}; if (o.paid && typeof o.paid === "object") for (const [k, v] of Object.entries(o.paid)) if (/^\d{4}-\d{2}$/.test(k) && Array.isArray(v)) paid[k] = v.filter((x) => billIds.has(x));
+    const paid = {}; if (o.paid && typeof o.paid === "object") for (const [k, v] of Object.entries(o.paid)) if (/^\d{4}-\d{2}$/.test(k) && Array.isArray(v)) paid[k] = v.filter((x) => billIds.has(String(x).replace(/#[1-3]$/, "")));   // "id#2" = part 2 of a split bill
     const pay = { ...b.pay, ...(o.pay && typeof o.pay === "object" ? o.pay : {}) }; if (!L.PER_YEAR[pay.sched]) pay.sched = "biweekly"; if (!L.parseYmd(pay.next)) pay.next = "";
-    return { ...b, bills, cats, spend, subs, pays, reads, habits, hdone, plan27, pay, targets, paid,
+    return { ...b, ...(typeof o.pv === "string" && o.pv === DPS.partSig(o.paid) ? { pv: DPS.partSig(paid) } : {}), bills, cats, spend, subs, pays, reads, habits, hdone, plan27, pay, targets, paid,
       foodTarget: Number.isFinite(L.num(o.foodTarget)) ? L.num(o.foodTarget) : "", extra: Math.max(0, L.num(o.extra) || 0),
       plan: o.plan === "snowball" || o.plan === "avalanche" ? o.plan : "", pin: billIds.has(o.pin) ? o.pin : "",
       goal: L.parseYm(o.goal) != null ? o.goal : b.goal, planStart: Number.isInteger(o.planStart) ? o.planStart : null, savedAt: Number(o.savedAt) || 0,
@@ -143,12 +147,16 @@
 
   // ---------- tabs (phones: the same tabs as one "Menu" picker) ----------
   function showTab(t) {
+    $("tabs").classList.remove("open"); $("tabMore").setAttribute("aria-expanded", "false");
     document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
     document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === t));
     $("tabMenu").value = t;
   }
-  $("tabMenu").innerHTML = [...document.querySelectorAll("#tabs button")].map((b) => `<option value="${b.dataset.t}">${esc(b.textContent)}</option>`).join("");
-  $("tabs").addEventListener("click", (e) => { const t = e.target.dataset.t; if (t) showTab(t); });
+  $("tabMenu").innerHTML = [...document.querySelectorAll("#tabs button[data-t]")].map((b) => `<option value="${b.dataset.t}">${esc(b.textContent)}</option>`).join("");
+  $("tabs").addEventListener("click", (e) => { const t = e.target.dataset.t; if (t) { showTab(t); window.scrollTo(0, 0); } });
+  $("tabMore").addEventListener("click", () => { const o = $("tabs").classList.toggle("open"); $("tabMore").setAttribute("aria-expanded", String(o)); });
+  // PC: the menu sits under the header in the left column; keep it right under the header whatever the header holds
+  { const fit = () => document.body.style.setProperty("--hh", document.querySelector("header").offsetHeight + "px"); new ResizeObserver(fit).observe(document.querySelector("header")); fit(); }
   $("tabMenu").addEventListener("change", (e) => { showTab(e.target.value); window.scrollTo(0, 0); });
 
   // ---------- phones: every table reads as stacked cards (no sideways scrolling) ----------
@@ -198,16 +206,45 @@
   const monName = (k) => L.fromYm(k).toLocaleDateString("en-US", { month: "short" });
   const isActivePlan = (b) => b.type === "plan" && L.planLeftN(b) > 0;
   function showDebtFields() {
-    const t = bf.type.value, plan = t === "plan", alt = !plan && bf.alt.checked;
+    const t = bf.type.value, plan = t === "plan", once = t === "once", alt = !plan && !once && bf.alt.checked;
     document.querySelectorAll(".debtOnly").forEach((x) => x.hidden = t !== "debt");
     document.querySelectorAll(".planOnly").forEach((x) => x.hidden = !plan);
     document.querySelectorAll(".notPlan").forEach((x) => x.hidden = plan);
     document.querySelectorAll(".altOnly").forEach((x) => x.hidden = !alt);
+    document.querySelectorAll(".notOnce").forEach((x) => { if (once) x.hidden = true; });
+    document.querySelectorAll(".onceOnly").forEach((x) => x.hidden = !once);
+    const sn = Number(bf.split.value) || 0;
+    document.querySelectorAll(".splitOnly").forEach((x) => x.hidden = plan || once);
+    document.querySelectorAll(".ownOnly").forEach((x) => x.hidden = plan || once || !sn || alt);   // own amounts don't mix with by-month amounts
+    const own = !plan && !once && sn > 0 && !alt && bf.splitOwn.checked; $("partsBox").hidden = !own;
+    $("partsBox").querySelectorAll(".prow").forEach((r) => r.hidden = Number(r.dataset.p) > sn);
+    if (own) partsSum();
     bf.amount.closest("label").hidden = alt;
     $("amtLbl").textContent = plan ? "Each payment $" : t === "debt" ? "Minimum payment $" : "Amount $";
+    if (once) bf.alt.checked = false;
     $("billSubmit").textContent = editId ? "Save changes" : plan ? "Add plan" : "Add bill";
   }
   bf.type.addEventListener("change", showDebtFields); bf.alt.addEventListener("change", showDebtFields);
+  // split: "Set my own amounts + days" starts from the even split on this month's paydays (or the due day + 14)
+  function partsFill() {
+    const n = Number(bf.split.value) || 0, amt = pos(bf.amount.value), due = Number(bf.due.value); if (!n) return;
+    const ps = L.partsFor({ type: "fixed", amount: Number.isFinite(amt) ? amt : 0, due: due >= 1 && due <= 31 ? due : 1, split: { n } }, nowYm(), S.pay);
+    for (const p of ps) { if (!bf["p" + p.i + "amt"].value) bf["p" + p.i + "amt"].value = Number.isFinite(amt) ? p.amt.toFixed(2) : ""; if (!bf["p" + p.i + "day"].value) bf["p" + p.i + "day"].value = p.date.getDate(); }
+  }
+  function partsRead() { const n = Number(bf.split.value) || 0; return Array.from({ length: n }, (_, j) => ({ amt: pos(bf["p" + (j + 1) + "amt"].value), day: Number(bf["p" + (j + 1) + "day"].value) })); }
+  function partsSum() {
+    const ps = partsRead(), want = pos(bf.amount.value), got = Math.round(ps.reduce((t, p) => t + (Number.isFinite(p.amt) ? p.amt : 0), 0) * 100) / 100;
+    $("partsSum").innerHTML = !Number.isFinite(want) ? "Type the amount above first." : Math.abs(got - want) < 0.005 ? `<span class="green">${money2(got)} of ${money2(want)} ✓</span>`
+      : `<span class="yellow">Parts add up to ${money2(got)}. ${got < want ? money2(want - got) + " left to place." : money2(got - want) + " too much."}</span>`;
+  }
+  bf.split.addEventListener("change", () => { if (bf.splitOwn.checked) partsFill(); showDebtFields(); });
+  bf.splitOwn.addEventListener("change", () => { if (bf.splitOwn.checked) partsFill(); showDebtFields(); });
+  $("partsBox").addEventListener("input", partsSum); bf.amount.addEventListener("input", () => { if (!$("partsBox").hidden) partsSum(); });
+  $("oNextPay").addEventListener("click", () => {   // the next payday from today, by the pay schedule
+    const t = todayCT(), t0 = new Date(t.getFullYear(), t.getMonth(), t.getDate()), nx = [...L.payDaysIn(S.pay, L.ym(t0)), ...L.payDaysIn(S.pay, L.ym(t0) + 1)].filter((d) => d && d >= t0)[0];
+    if (!nx) return msg("billMsg", "Add your paycheck on the Paychecks tab first, or pick a date.", true);
+    bf.odate.value = L.toYmd(nx); msg("billMsg", "");
+  });
   function resetBillForm() { editId = null; bf.reset(); patPick(""); $("billFormTitle").textContent = "Add a bill"; $("billCancel").hidden = true; showDebtFields(); }
   $("billCancel").addEventListener("click", () => { resetBillForm(); msg("billMsg", ""); });
   bf.addEventListener("submit", (e) => {
@@ -216,7 +253,12 @@
     const name = bf.name.value.trim(), type = bf.type.value;
     if (!name) return msg("billMsg", "Type a name.", true);
     let rec;
-    if (type === "plan") {
+    if (type === "once") {
+      const od = L.parseYmd(bf.odate.value), amount = pos(bf.amount.value);
+      if (!od) return msg("billMsg", "Pick the date (or tap Next paycheck).", true);
+      if (!(amount > 0)) return msg("billMsg", "Amount must be more than 0.", true);
+      rec = { name, type: "fixed", once: L.toYmd(od), amount, due: od.getDate(), balance: "", apr: "" };
+    } else if (type === "plan") {
       const amount = pos(bf.amount.value), total = Number(bf.total.value), made = bf.made.value.trim() === "" ? 0 : Number(bf.made.value), nx = L.parseYmd(bf.next.value);
       if (!(amount > 0)) return msg("billMsg", "Each payment must be more than 0.", true);
       if (!Number.isInteger(total) || total < 1 || total > 520) return msg("billMsg", "Total payments must be a whole number, 1 to 520.", true);
@@ -245,13 +287,24 @@
       }
       rec = { name, type, amount, due, balance, apr, intAmt, pattern, patStart };
       if (!pattern) { delete rec.pattern; delete rec.patStart; }
+      const sn = Number(bf.split.value) || 0;
+      if (sn) {
+        if (bf.splitOwn.checked && !alt) {
+          const ps = partsRead();
+          if (ps.some((p) => !Number.isFinite(p.amt))) return msg("billMsg", "Each part needs an amount, 0 or more.", true);
+          if (ps.some((p) => !Number.isInteger(p.day) || p.day < 1 || p.day > 31)) return msg("billMsg", "Each part's day must be 1 to 31.", true);
+          const got = Math.round(ps.reduce((t, p) => t + p.amt, 0) * 100) / 100;
+          if (Math.abs(got - amount) >= 0.005) return msg("billMsg", `Parts add up to ${money2(got)}, the bill is ${money2(amount)}. ${got < amount ? money2(amount - got) + " left to place." : "Take off " + money2(got - amount) + "."}`, true);
+          rec.split = { n: sn, parts: ps.map((p) => ({ amt: Math.round(p.amt * 100) / 100, day: p.day })) };
+        } else rec.split = { n: sn };
+      }
     }
     if (editId) {
       const b = S.bills.find((x) => x.id === editId); if (!b) return resetBillForm();
-      for (const k of ["pattern", "patStart", "intAmt", "provider", "total", "made", "sched", "next", "day0"]) delete b[k];
-      if (type === "debt") { if (b.type === "debt" && editBal != null && Math.abs(rec.balance - editBal) < 0.005) rec.balance = b.balance; else rec.balAt = L.balTime(b, S.pays, Date.now()); }
+      for (const k of ["pattern", "patStart", "intAmt", "provider", "total", "made", "sched", "next", "day0", "once", "split"]) delete b[k];
+      if (rec.type === "debt") { if (b.type === "debt" && editBal != null && Math.abs(rec.balance - editBal) < 0.005) rec.balance = b.balance; else rec.balAt = L.balTime(b, S.pays, Date.now()); }
       else delete b.balAt;
-      Object.assign(b, rec); if (type === "debt") b.orig = Math.max(L.num(b.orig) || 0, rec.balance); else if (type === "plan") b.orig = rec.total * rec.amount;
+      Object.assign(b, rec); if (rec.type === "debt") b.orig = Math.max(L.num(b.orig) || 0, rec.balance); else if (type === "plan") b.orig = rec.total * rec.amount;
       msg("billMsg", "Saved " + name + "."); hidNote = b;
     } else {
       const nb = { id: uid(), ...rec, ...(type === "debt" ? { balAt: Date.now() } : {}), orig: type === "debt" ? rec.balance : type === "plan" ? rec.total * rec.amount : "" };
@@ -269,9 +322,11 @@
       else msg("billMsg", "Marked paid: " + b.name + " (" + b.made + " of " + b.total + ").");
       $("billMsg").classList.toggle("celebrate", b.made >= b.total);
     } else if (d.edit) {
-      editId = id; bf.reset(); patPick(""); bf.name.value = b.name; bf.type.value = b.type;
+      editId = id; bf.reset(); patPick(""); bf.name.value = b.name; bf.type.value = b.once ? "once" : b.type;
       if (b.type === "plan") { bf.provider.value = b.provider || "Other"; bf.amount.value = b.amount; bf.total.value = b.total; bf.made.value = b.made; bf.psched.value = b.sched; bf.next.value = b.next || ""; }
+      else if (b.once) { bf.odate.value = b.once; bf.amount.value = b.amount; }
       else {
+        if (isSplit(b)) { bf.split.value = String(b.split.n); if (b.split.parts) { bf.splitOwn.checked = true; b.split.parts.forEach((p, j) => { bf["p" + (j + 1) + "amt"].value = p.amt.toFixed(2); bf["p" + (j + 1) + "day"].value = p.day; }); } }
         bf.due.value = b.due; editBal = b.type === "debt" ? L.effBalance(b, S.pays) : null; bf.balance.value = b.type === "debt" ? editBal ?? "" : b.balance ?? ""; bf.apr.value = b.apr ?? ""; bf.intAmt.value = b.intAmt ?? "";
         if (L.okPattern(b.pattern)) { bf.alt.checked = true; bf.pattern.value = b.pattern.join(", "); patPick(b.patStart || ""); } else bf.amount.value = b.amount;
       }
@@ -281,12 +336,15 @@
       if (editId === id) resetBillForm(); save(); renderAll(); msg("billMsg", "Removed " + b.name + ".");
     });
   });
+  $("donePlans").addEventListener("change", (e) => { const id = e.target.dataset.bpaid; if (id) setPaid(id, Number(e.target.dataset.ym), e.target.checked); });
   $("donePlans").addEventListener("click", (e) => { const id = e.target.dataset.del; if (!id) return; const b = S.bills.find((x) => x.id === id);
     if (b) twoClick(e.target, () => { S.bills = S.bills.filter((x) => x.id !== id); delete S.targets[id]; if (S.pin === id) S.pin = ""; save(); renderAll(); msg("billMsg", "Removed " + b.name + "."); }); });
   // what a bill costs in month k (plans: their payments that month)
   const billIn = (b, k) => b.type === "plan" ? L.planDates(b).filter((d) => L.ym(d) === k).length * (L.num(b.amount) || 0) : L.amountFor(b, k);
   function amountCell(b) {
     if (b.type === "plan") return `${money2(L.num(b.amount))} <span class=muted>${b.sched === "monthly" ? "monthly" : "every 2 wks"}</span>`;
+    if (b.once) return `${money2(L.num(b.amount))} <span class=muted>once</span>`;
+    if (isSplit(b)) { const ps = partsNow(b, nowYm()); return `${money2(ps.reduce((t, p) => t + p.amt, 0))}${b.type === "debt" ? " <span class=muted>min</span>" : ""}<div class="planline">Split: ${ps.map((p) => money2(p.amt)).join(" + ")}</div>`; }
     if (!L.okPattern(b.pattern)) return `${money2(L.num(b.amount))}${b.type === "debt" ? " <span class=muted>min</span>" : ""}`;
     const n = nowYm(), today = todayCT(), dueNow = L.dueDate(today.getFullYear(), today.getMonth(), b.due), nk = dueNow >= today ? n : n + 1;
     return `${money2(L.amountFor(b, nk))} <span class=muted>next (${monName(nk)})</span><div class="planline">then ${money2(L.amountFor(b, nk + 1))} · avg ${money2(L.avgAmount(b))}</div>`;
@@ -310,6 +368,7 @@
   const bfOn = () => !!(BF.q.trim() || BF.type || BF.from !== "" || BF.to !== "" || BF.win || BF.min !== "" || BF.max !== "");
   function nextDue(b) {   // the next date this bill is due, from today (plans: their real next payment date)
     if (b.type === "plan") return L.planDates(b)[0] || null;
+    if (b.once) return L.parseYmd(b.once);
     const t = todayCT(), d = L.dueDate(t.getFullYear(), t.getMonth(), b.due);
     return d >= t ? d : L.dueDate(t.getFullYear(), t.getMonth() + 1, b.due);
   }
@@ -342,6 +401,7 @@
     for (const [id, k] of [["bfQ", "q"], ["bfType", "type"], ["bfFrom", "from"], ["bfTo", "to"], ["bfMin", "min"], ["bfMax", "max"]]) if (document.activeElement !== $(id)) $(id).value = BF[k];
     f.querySelectorAll("[data-win]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.win === BF.win)));
     $("bfClear").hidden = !bfOn();
+    { const n = ["type", "from", "to", "win", "min", "max"].filter((k) => BF[k]).length; $("bfToggle").textContent = $("bfBar").classList.contains("fopen") ? "Hide filters" : "Filters" + (n ? " (" + n + ")" : ""); }
     const sv = BF.sort + ":" + BF.dir; if (![...$("bfSort").options].some((o) => o.value === sv)) $("bfSort").add(new Option("(from the table)", sv)); $("bfSort").value = sv;
   }
   const bfIn = (e) => {
@@ -352,6 +412,7 @@
   $("bfBar").addEventListener("input", bfIn); $("bfBar").addEventListener("change", bfIn);
   $("bfBar").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
+    if (b.id === "bfToggle") { const o = $("bfBar").classList.toggle("fopen"); b.setAttribute("aria-expanded", String(o)); paintBF(); return; }   // phones: the filters fold behind one button
     if (b.id === "bfClear") { const s = BF.sort, d = BF.dir; BF = { ...BF0(), sort: s, dir: d }; bfSave(); renderBills(); msg("billMsg", ""); return; }
     if (b.dataset.win !== undefined) { BF.win = BF.win === b.dataset.win ? "" : b.dataset.win; bfSave(); renderBills(); }
   });
@@ -362,20 +423,94 @@
   });
   $("billList").addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("th[data-sort]")) { e.preventDefault(); e.target.click(); } });
 
+  // ---------- Bills views: By paycheck (default) · By type · By week · List (the sortable table). Remembered on this device. ----------
+  const BV_KEY = "debtPlanner.billView", BVS = ["pay", "type", "week", "list"];
+  let BV = (() => { try { const v = localStorage.getItem(BV_KEY); return BVS.includes(v) ? v : "pay"; } catch { return "pay"; } })();
+  $("bvSwitch").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.bv; if (!BVS.includes(v)) return; BV = v; try { localStorage.setItem(BV_KEY, v); } catch {} renderBills(); });
+  $("billList").addEventListener("change", (e) => { const id = e.target.dataset.bpaid; if (id) setPaid(id, Number(e.target.dataset.ym), e.target.checked); });
+  const isPaidIn = (b, d) => (S.paid[L.toYm(L.ym(d))] || []).includes(b.id);
+  // split bills: each part has its own mark ("id#2"); the bill's own id is added once every part of that month is checked
+  const partKey = (b, part) => part ? b.id + "#" + part.i : b.id;
+  const paidKey = (b, d, part) => (S.paid[L.toYm(L.ym(d))] || []).includes(partKey(b, part));
+  const isSplit = (b) => b.type !== "plan" && !b.once && L.okSplit(b.split);
+  const partsNow = (b, k) => L.partsFor(b, k, S.pay).map((p) => ({ ...p, part: p.n > 1 ? p : null }));
+  const ptag = (part) => part ? `<span class="tag part" title="Part ${part.i} of ${part.n}">${part.i} of ${part.n}</span>` : "";
+  const btag = (b) => b.type === "debt" ? '<span class="tag debt">debt</span>' : b.type === "plan" ? `<span class="tag plan">${esc(b.provider || "plan")}</span>` : b.once ? '<span class="tag once">one-time</span>' : "";
+  // one payment: paid box (plans: "Paid?" on their next payment), date, name (tap = Edit; Home: no edit), tag, amount
+  // Home: a dot instead of the type badge, so the name keeps its room (title = the full word)
+  const hdot = (b) => b.type === "debt" ? '<span class="hdot debt" title="debt"></span>' : b.type === "plan" ? `<span class="hdot plan" title="${esc(b.provider || "plan")}"></span>` : b.once ? '<span class="hdot once" title="one-time"></span>' : "";
+  function brow(b, d, amt, sub, home, part) {
+    const md = `<span class="d">${d.getMonth() + 1}/${d.getDate()}</span>`;
+    if (sub) return `<div class="br"><span class="nochk"></span>${md}<span class="n" title="${esc(sub.name)}">${esc(sub.name)}</span><span class="tag yearly">yearly</span><span class="a">${money2(amt)}</span></div>`;
+    const plan = b.type === "plan", nx = plan && L.planDates(b)[0], isNext = plan && nx && L.toYmd(nx) === L.toYmd(d), paid = !plan && paidKey(b, d, part);
+    const box = plan ? (isNext && !home ? `<button type="button" class="btn small" data-planpaid="${b.id}" title="Mark this payment paid">Paid?</button>` : '<span class="nochk"></span>')
+      : `<input type="checkbox" data-bpaid="${partKey(b, part)}" data-ym="${L.ym(d)}" ${paid ? "checked" : ""} aria-label="${esc(b.name)}${part ? " part " + part.i + " of " + part.n : ""} paid ${fmt(d)}">`;
+    const nm = home ? `<span class="n" title="${esc(b.name)}">${esc(b.name)}</span>` : `<button type="button" class="n" data-edit="${b.id}" title="Edit ${esc(b.name)}">${esc(b.name)}</button>`;
+    return `<div class="br${paid ? " paid" : ""}">${box}${md}${nm}${home ? (part ? `<span class="hpart" title="Part ${part.i} of ${part.n}">${part.i}/${part.n}</span>` : "") + hdot(b) : ptag(part) + btag(b)}<span class="a">${money2(amt)}</span></div>`;
+  }
+  // b's payment dates in month k (plans: their real dates; others: the due day, 31 -> last day)
+  function billViews(bs, v) {
+    const k = nowYm(), m0 = L.fromYm(k), mName = m0.toLocaleDateString("en-US", { month: "long" });
+    const occ = (list) => list.flatMap((b) => b.type === "plan" ? L.planDates(b).filter((d) => L.ym(d) === k).map((d) => ({ b, d, amt: Math.max(0, L.num(b.amount) || 0) }))
+      : partsNow(b, k).map((p) => ({ b, d: p.date, amt: p.amt, part: p.part }))).sort((x, y) => x.d - y.d || x.b.name.localeCompare(y.b.name));
+    const sum = (xs) => xs.reduce((t, x) => t + x.amt, 0);
+    const col = (head, xs, foot) => `<div class="bcol">${head}${xs.length ? xs.map((x) => brow(x.b, x.d, x.amt, x.sub, false, x.part)).join("") : '<p class="empty" style="padding:4px 0">Nothing here.</p>'}${foot || ""}</div>`;
+    if (v === "type") {
+      const G = [["Bills", "fixed"], ["Debts", "debt"], ["Installment plans", "plan"]].map(([l, t]) => [l, occ(bs.filter((b) => b.type === t))]);
+      return `<p class="bnote">${mName}: every payment this month, by type.</p><div class="bcols" style="--n:3">` +
+        G.map(([l, xs]) => col(`<div class="bcolh"><span>${l} · ${xs.length}</span><span>${money2(sum(xs))}</span></div>`, xs, `<div class="btot"><span>Total</span><span>${money2(sum(xs))}</span></div>`)).join("") + "</div>";
+    }
+    if (v === "week") {
+      const last = new Date(m0.getFullYear(), m0.getMonth() + 1, 0).getDate(), W = [[1, 7], [8, 14], [15, 21], [22, last]], xs = occ(bs);
+      const pays = L.parseYmd(S.pay.next) && L.num(S.pay.amount) > 0 ? L.payDates(S.pay, new Date(m0.getFullYear(), m0.getMonth() + 1, 1)).filter((d) => L.ym(d) === k) : [];
+      return `<p class="bnote">${mName} by due week${pays.length ? ", paydays in their week" : ""}.</p><div class="bcols" style="--n:4">` + W.map(([a, z]) => {
+        const w = xs.filter((x) => x.d.getDate() >= a && x.d.getDate() <= z), p = pays.filter((d) => d.getDate() >= a && d.getDate() <= z);
+        return col(`<div class="bcolh"><span>${MON[m0.getMonth()]} ${a} – ${z}</span><span>${money2(sum(w))}</span></div>` +
+          p.map((d) => `<div class="bpayh"><span>💵 Payday ${d.getMonth() + 1}/${d.getDate()}</span><span>+${money(L.num(S.pay.amount))}</span></div>`).join(""), w);
+      }).join("") + "</div>";
+    }
+    // by paycheck: what each of the next 2 paychecks pays + what's left; bills before the next payday folded on one line
+    const w = L.paycheckWindows(S.pay, bs, 2, bfOn() ? [] : S.subs.filter((x) => x.bill === "yearly" && x.mark !== "cancel"));
+    if (!w.length) return '<p class="bnote">Add your paycheck on the Paychecks tab to see what each paycheck pays. Showing bills by type for now.</p>' + billViews(bs, "type").replace(/^<p class="bnote">[^<]*<\/p>/, "");
+    const t0 = todayCT(), nx = L.parseYmd(S.pay.next), pre = [];
+    for (let i = 0; i < 45; i++) { const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + i); if (d >= nx) break; for (const x of dueOn(d)) if (bs.includes(x.b)) pre.push({ b: x.b, d, amt: x.amt, part: x.part }); }
+    const preDone = pre.filter((x) => x.b.type !== "plan" && paidKey(x.b, x.d, x.part)).length;
+    const foot = (p) => `<div class="btot"><span>${bfOn() ? "Shown bills" : "Bills on this check"} ${money2(p.total)}</span>${bfOn() ? "" : `<span class="${p.left >= 0 ? "green" : "red"}">Left ${money2(p.left)}</span>`}</div>`;
+    return (pre.length ? `<details class="bcol" style="margin-bottom:10px"><summary><b>Before your next payday</b> <span class="muted">· ${pre.length} payment${pre.length === 1 ? "" : "s"} · ${money2(sum(pre))} · ${preDone} checked off</span></summary>${pre.map((x) => brow(x.b, x.d, x.amt, null, false, x.part)).join("")}</details>` : "") +
+      '<div class="bcols" style="--n:2">' + w.map((p) => col(`<div class="bpayh"><span>💵 ${fmt(p.date)} paycheck</span><span>+${money(p.amount)}</span></div>`, p.due.map((x) => ({ b: x.bill, d: x.date, amt: x.amt, sub: x.sub, part: x.part })), foot(p))).join("") + "</div>";
+  }
+
+  // the Add / Edit panel can be hidden on the PC (more room for the bills); Edit or "+ Add bill" opens it again. Remembered on this device.
+  const BP_KEY = "debtPlanner.billPanel";
+  function billPanel(open, focus) {
+    $("bGrid").classList.toggle("noside", !open); $("bpOpen").hidden = open; try { localStorage.setItem(BP_KEY, open ? "open" : "hidden"); } catch {}
+    if (open && focus) bf.name.focus();
+  }
+  $("bpHide").addEventListener("click", () => billPanel(false));
+  $("bpOpen").addEventListener("click", () => billPanel(true, true));
+  $("billList").addEventListener("click", (e) => { if (e.target.dataset.edit) billPanel(true); }, true);   // capture: open before the Edit handler focuses the name box
+  { let v = "open"; try { v = localStorage.getItem(BP_KEY) || "open"; } catch {} billPanel(v !== "hidden"); }
+
   function renderBills() {
     paintBF();
-    const all = S.bills.filter((b) => b.type !== "plan" || isActivePlan(b)), bs = bfSort(all.filter(passBill)), done = S.bills.filter((b) => b.type === "plan" && !isActivePlan(b));
+    $("bvSwitch").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.bv === BV)));
+    const onceDone = (b) => b.once && (S.paid[b.once.slice(0, 7)] || []).includes(b.id), doneOnce = S.bills.filter(onceDone);
+    const all = S.bills.filter((b) => (b.type !== "plan" || isActivePlan(b)) && !onceDone(b)), bs = bfSort(all.filter(passBill)), done = S.bills.filter((b) => b.type === "plan" && !isActivePlan(b));
     $("donePlans").innerHTML = done.length ? '<p class="note">Finished plans: ' + done.map((b) => `${esc(b.name)} (${esc(b.provider || "")}, ${b.total} of ${b.total}) <button type="button" class="btn danger small" data-del="${b.id}">Remove</button>`).join(" · ") + "</p>" : "";
+    $("donePlans").innerHTML += doneOnce.length ? '<div class="note"><b>Done (one-time):</b> ' + doneOnce.map((b) => { const d = L.parseYmd(b.once);
+      return `<label class="donechk"><input type="checkbox" checked data-bpaid="${b.id}" data-ym="${L.ym(d)}" aria-label="${esc(b.name)} paid (uncheck to bring it back)"> ${esc(b.name)} · ${money2(L.num(b.amount))} · ${shortD(d)}</label> <button type="button" class="btn danger small" data-del="${b.id}">Remove</button>`; }).join(" · ") + "</div>" : "";
     const n0 = nowYm();
-    $("bfInfo").textContent = all.length ? (bfOn() ? `Showing ${bs.length} of ${all.length}` : `${all.length} bill${all.length === 1 ? "" : "s"}`) + ` · total ${money2(bs.reduce((t, b) => t + billIn(b, n0), 0))} this month` : "";
+    // a checked-off one-time bill (moved to Done) still counts in its month total
+    $("bfInfo").textContent = all.length ? (bfOn() ? `Showing ${bs.length} of ${all.length}` : `${all.length} bill${all.length === 1 ? "" : "s"}`) + ` · total ${money2(bs.reduce((t, b) => t + billIn(b, n0), 0) + (bfOn() ? 0 : doneOnce.reduce((t, b) => t + billIn(b, n0), 0)))} this month` : "";
     if (!all.length) { $("billList").innerHTML = '<p class="empty">No bills yet. Add your first one below.</p>'; return; }
     if (!bs.length) { $("billList").innerHTML = '<p class="empty">No bills match your filter. Tap Clear filters to see them all.</p>'; return; }
+    if (BV !== "list") { $("billList").innerHTML = billViews(bs, BV); return; }
     const ds = debts(), n = nowYm();
-    const tag = (b) => b.type === "plan" ? `<span class="tag plan">Plan · ${esc(b.provider || "Other")}</span>` : `<span class="tag ${b.type}">${b.type === "debt" ? "Debt" : "Fixed bill"}</span>`;
+    const tag = (b) => b.type === "plan" ? `<span class="tag plan">Plan · ${esc(b.provider || "Other")}</span>` : `<span class="tag ${b.type}">${b.type === "debt" ? "Debt" : b.once ? "One-time" : "Fixed bill"}</span>`;
     const th = (k, t, num) => `<th${num ? " class=num" : ""} data-sort="${k}" tabindex="0" role="button" aria-sort="${BF.sort === k ? (BF.dir === 1 ? "ascending" : "descending") : "none"}" title="Sort">${t}${BF.sort === k ? (BF.dir === 1 ? " ▲" : " ▼") : ""}</th>`;
     $("billList").innerHTML = "<table><tr>" + th("name", "Bill") + th("type", "Type") + th("amount", "Amount", 1) + th("due", "Due", 1) + th("balance", "Balance", 1) + th("apr", "APR", 1) + "<th></th></tr>" +
       bs.map((b) => `<tr><td>${esc(b.name)}${b.type === "plan" ? `<div class="planline">${planLine(b)}</div>` : ""}</td><td>${tag(b)}</td>
-        <td class=num>${amountCell(b)}</td><td class=num>${b.type === "plan" ? (L.planDates(b)[0] ? "next " + shortD(L.planDates(b)[0]) : "–") : "day " + b.due}</td>
+        <td class=num>${amountCell(b)}</td><td class=num>${b.type === "plan" ? (L.planDates(b)[0] ? "next " + shortD(L.planDates(b)[0]) : "–") : b.once ? shortD(L.parseYmd(b.once)) : isSplit(b) ? partsNow(b, n).map((p) => shortD(p.date)).join(" + ") : "day " + b.due}</td>
         <td class=num>${b.type === "debt" ? money(L.effBalance(b, S.pays)) + (L.paidSince(b, S.pays) > 0 ? `<div class="muted" style="font-size:12px">${money2(L.paidSince(b, S.pays))} checked off</div>` : "") : b.type === "plan" ? money2(L.planLeft(b)) + " <span class=muted>left</span>" : "–"}</td><td class=num>${aprCell(b)}</td>
         <td>${b.type === "plan" ? `<button type="button" class="btn small" data-planpaid="${b.id}">Mark paid</button> ` : ""}<button type="button" class="btn ghost small" data-edit="${b.id}">Edit</button> <button type="button" class="btn danger small" data-del="${b.id}">Delete</button></td></tr>`).join("") +
       `<tr><td><b>${bfOn() ? "Total shown, this month" : "Total this month"}</b></td><td></td><td class=num><b>${money2(bs.reduce((t, b) => t + billIn(b, n), 0))}</b></td><td></td><td class=num><b>${bfOn() ? "" : ds.length ? money(ds.reduce((t, b) => t + L.num(b.balance), 0)) : ""}</b></td><td></td><td></td></tr></table>`;
@@ -415,7 +550,7 @@
         <div class="split"><i style="width:${Math.min(100, budget / p.left * 100).toFixed(0)}%;background:var(--blue)"></i><i style="width:${Math.max(0, extra / p.left * 100).toFixed(0)}%;background:var(--green)"></i></div>` : "";
       return `<div class="card inner"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Payday ${fmt(p.date)} · ${money(p.amount)}</h3>
         <b class="${p.left >= 0 ? "green" : "red"}">Left after bills: ${money(p.left)}</b></div>${split}
-        <div class="scroll"><table>${p.due.length ? p.due.map((x) => `<tr><td>${fmt(x.date)}</td><td>${x.sub ? esc(x.sub.name) + ' <span class="tag yearly">Yearly renewal</span>' : esc(x.bill.name) + ` <span class="tag ${x.bill.type}">${x.bill.type === "debt" ? "Debt" : x.bill.type === "plan" ? "Plan · " + esc(x.bill.provider || "") : "Fixed"}</span>`}</td><td class=num>${money2(x.amt)}</td></tr>`).join("")
+        <div class="scroll"><table>${p.due.length ? p.due.map((x) => `<tr><td>${fmt(x.date)}</td><td>${x.sub ? esc(x.sub.name) + ' <span class="tag yearly">Yearly renewal</span>' : esc(x.bill.name) + ptag(x.part) + (x.bill.once ? ' <span class="tag once">one-time</span>' : "") + ` <span class="tag ${x.bill.type}">${x.bill.type === "debt" ? "Debt" : x.bill.type === "plan" ? "Plan · " + esc(x.bill.provider || "") : "Fixed"}</span>`}</td><td class=num>${money2(x.amt)}</td></tr>`).join("")
           : '<tr><td class="muted">No bills due in this window</td></tr>'}</table></div></div>`;
     }).join("");
   }
@@ -625,12 +760,26 @@
   let editBal = null;   // the balance shown when the Edit form opened
   const declined = new Set();   // "Not now" on the offer (this visit only)
   $("checkList").addEventListener("change", (e) => { const id = e.target.dataset.paid; if (id) setPaid(id, nowYm(), e.target.checked); });
-  function setPaid(id, n, on) {   // n = month index; same marks as the Bill calendar
-    if (!S.bills.some((b) => b.id === id)) return; const k = L.toYm(n); const set = new Set(S.paid[k] || []);
+  function setPaid(key, n, on) {   // n = month index; same marks as the Bill calendar. key = a bill id, or "id#2" = part 2 of a split bill
+    const id = String(key).replace(/#[1-3]$/, ""), bill = S.bills.find((b) => b.id === id); if (!bill) return;
+    const k = L.toYm(n), before = new Set(S.paid[k] || []), set = new Set(before);
+    const parts = isSplit(bill) ? partsNow(bill, n).filter((p) => p.part).map((p) => partKey(bill, p.part)) : [];
+    if (parts.length) {   // a part = just that part; the whole bill (Progress) = every part. The bill counts as paid once all parts are.
+      for (const x of key !== id ? [key] : parts) on ? set.add(x) : set.delete(x);
+      if (parts.every((x) => set.has(x))) set.add(id); else set.delete(id);
+    } else if (on) set.add(id); else set.delete(id);
     let note = "";
-    if (on) set.add(id);
-    else {   // unchecking takes back that month's balance payment (once)
-      set.delete(id); declined.delete(id + k);
+    if (parts.length && bill.type === "debt") {   // split debt: each checked part lowers the balance by that part (one record per part)
+      const now = Date.now(), msgs = [];
+      for (const p of partsNow(bill, n).filter((x) => x.part)) {
+        const pk = partKey(bill, p.part), pid = L.partPayId(bill.id, k, p.i), had = S.pays.some((r) => r.id === pid);
+        if (set.has(pk) && !before.has(pk) && !had) { const amt = Math.round(Math.min(p.amt, L.effBalance(bill, S.pays)) * 100) / 100;
+          if (amt > 0) { S.pays.push({ id: pid, bill: bill.id, ym: k, amt, t: L.payTime(bill, now) }); msgs.push("part " + p.i + " −" + money2(amt)); } }
+        else if (!set.has(pk) && before.has(pk) && had) { S.pays = S.pays.filter((r) => r.id !== pid); msgs.push("part " + p.i + " taken back"); }
+      }
+      if (msgs.length) note = `${bill.name}: ${msgs.join(", ")}. Balance now ${money2(L.effBalance(bill, S.pays))}.`;
+    } else if (before.has(id) && !set.has(id)) {   // unchecking takes back that month's balance payment (once)
+      declined.delete(id + k);
       const gone = S.pays.filter((p) => p.bill === id && p.ym === k);
       if (gone.length) { S.pays = S.pays.filter((p) => !gone.includes(p)); const b = S.bills.find((x) => x.id === id);
         note = `Unchecked: ${b ? b.name : "that debt"}'s balance is back to ${money2(L.effBalance(b, S.pays))}.`; }
@@ -653,6 +802,8 @@
   // under a checked DEBT row: the one-tap offer, or what was taken off (fixed bills: nothing new)
   function lowerCell(b, k, checked, n) {
     if (b.type !== "debt") return "";
+    if (isSplit(b)) { const rs = S.pays.filter((p) => p.bill === b.id && p.ym === k && L.payPart(p));
+      return rs.length ? `<div class="lowered">✓ Balance lowered by ${money2(rs.reduce((t, p) => t + p.amt, 0))} (${rs.map((p) => "part " + L.payPart(p)).sort().join(" + ")}) <span class="muted">(uncheck a part to undo)</span></div>` : ""; }
     const rec = S.pays.find((p) => p.bill === b.id && p.ym === k);
     if (rec && !checked) return `<div class="lowered">Balance lowered by ${money2(rec.amt)} this month, but not checked off. <button type="button" class="btn ghost small" data-undolow="${b.id}">Undo</button></div>`;
     if (!checked) return "";
@@ -668,10 +819,10 @@
     $("progBar").style.width = start > 0 ? (paid / start * 100).toFixed(1) + "%" : "0";
     const n = nowYm();
     $("hereLine").innerHTML = `<span class="yellow"><b>▶ You are here:</b></span> ${fmtYm(n)}` + (S.planStart != null ? ` · month ${n - S.planStart + 1} of your plan` : "") + ` · goal ${fmtYm(goalYm())}.`;
-    const k = L.toYm(n), done = new Set(S.paid[k] || []), bs = S.bills.filter((b) => b.type !== "plan").sort((a, b) => a.due - b.due), d0 = L.fromYm(n);   // plans: Mark paid on Bills
+    const k = L.toYm(n), done = new Set(S.paid[k] || []), bs = S.bills.filter((b) => b.type !== "plan" && (!b.once || L.amountFor(b, n) > 0 || done.has(b.id))).sort((a, b) => a.due - b.due), d0 = L.fromYm(n);   // plans: Mark paid on Bills
     $("checkTitle").textContent = "Check off payments: " + d0.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-    $("checkList").innerHTML = bs.length ? "<table class=\"checkT\"><tr><th>Paid</th><th>Bill</th><th class=num>Due</th><th class=num>Amount</th></tr>" + bs.map((b) => `<tr><td class="c-chk"><input type="checkbox" data-paid="${b.id}" ${done.has(b.id) ? "checked" : ""} aria-label="Mark ${esc(b.name)} paid"></td><td class="c-name"><span class="nm">${esc(b.name)}</span>${lowerCell(b, k, done.has(b.id), n)}</td><td class="num c-due">${fmt(L.dueDate(d0.getFullYear(), d0.getMonth(), b.due))}</td><td class="num c-amt">${money2(L.amountFor(b, n))}</td></tr>`).join("") +
-      `<tr><td></td><td><b>Paid ${done.size} of ${bs.length}</b></td><td></td><td class=num><b>${money2(bs.filter((b) => done.has(b.id)).reduce((t, b) => t + L.amountFor(b, n), 0))}</b></td></tr></table>` : '<p class="empty">Add bills on the Bills tab.</p>';
+    $("checkList").innerHTML = bs.length ? "<table class=\"checkT\"><tr><th>Paid</th><th>Bill</th><th class=num>Due</th><th class=num>Amount</th></tr>" + bs.map((b) => `<tr><td class="c-chk"><input type="checkbox" data-paid="${b.id}" ${done.has(b.id) ? "checked" : ""} aria-label="Mark ${esc(b.name)} paid"></td><td class="c-name"><span class="nm">${esc(b.name)}</span>${lowerCell(b, k, done.has(b.id), n)}</td><td class="num c-due">${partsNow(b, n).map((p) => fmt(p.date)).join(" + ") || fmt(L.dueDate(d0.getFullYear(), d0.getMonth(), b.due))}</td><td class="num c-amt">${money2(L.amountFor(b, n))}</td></tr>`).join("") +
+      `<tr><td></td><td><b>Paid ${bs.filter((b) => done.has(b.id)).length} of ${bs.length}</b></td><td></td><td class=num><b>${money2(bs.filter((b) => done.has(b.id)).reduce((t, b) => t + L.amountFor(b, n), 0))}</b></td></tr></table>` : '<p class="empty">Add bills on the Bills tab.</p>';
     $("balBars").innerHTML = ds.length ? ds.map((d) => { const st = Math.max(L.num(d.orig) || 0, L.num(d.balance) || 0), b = L.num(d.balance) || 0;
       return `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(d.name)}</span><span class="muted">${money(b)} left of ${money(st)}</span></div><div class="bar"><i style="width:${st > 0 ? ((st - b) / st * 100).toFixed(0) : 0}%"></i></div></div>`; }).join("")
       : '<p class="empty">No debts yet.</p>';
@@ -680,7 +831,8 @@
   // ---------- 2027 Planner: Today (daily passage + streak); Dark/Light remembered on this device only ----------
   const THEME = "debtPlanner.theme27";
   function p27Theme(m) {
-    m = m === "light" ? "light" : "dark"; $("p27").classList.toggle("light", m === "light");
+    m = m === "light" ? "light" : "dark"; $("p27").classList.toggle("light", m === "light"); document.body.classList.toggle("light", m === "light");
+    document.querySelector("meta[name=theme-color]")?.setAttribute("content", m === "light" ? "#faf7ff" : "#120f1a");
     document.querySelectorAll("#p27Theme button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.m === m)));
     try { localStorage.setItem(THEME, m); } catch {}
   }
@@ -802,14 +954,13 @@
     const key = L.toYmd(d), out = [];
     for (const b of S.bills) {
       if (b.type === "plan") { if (L.planDates(b).some((x) => L.toYmd(x) === key)) out.push({ b, plan: true, amt: Math.max(0, L.num(b.amount) || 0) }); }
-      else if (L.toYmd(L.dueDate(d.getFullYear(), d.getMonth(), b.due)) === key) out.push({ b, amt: L.amountFor(b, L.ym(d)) });
+      else for (const p of partsNow(b, L.ym(d))) if (L.toYmd(p.date) === key) out.push({ b, amt: p.amt, part: p.part });
     }
     return out;
   }
-  const paidOn = (b, d) => (S.paid[L.toYm(L.ym(d))] || []).includes(b.id);
   function dueRows(d, withDay) {
-    return dueOn(d).map(({ b, plan, amt }) => `<tr>${withDay ? `<td>${fmt(d)}</td>` : ""}<td>${esc(b.name)}${plan ? ' <span class="muted">(mark paid on Bills)</span>' : ""}</td><td class=num>${money2(amt)}</td>` +
-      `<td>${plan ? "" : `<label class="p27chk"><input type="checkbox" data-wpaid="${b.id}" data-ym="${L.ym(d)}" ${paidOn(b, d) ? "checked" : ""}> Paid</label>`}</td></tr>`).join("");
+    return dueOn(d).map(({ b, plan, amt, part }) => `<tr>${withDay ? `<td>${fmt(d)}</td>` : ""}<td>${esc(b.name)}${ptag(part)}${plan ? ' <span class="muted">(mark paid on Bills)</span>' : ""}</td><td class=num>${money2(amt)}</td>` +
+      `<td>${plan ? "" : `<label class="p27chk"><input type="checkbox" data-wpaid="${partKey(b, part)}" data-ym="${L.ym(d)}" ${paidKey(b, d, part) ? "checked" : ""}> Paid</label>`}</td></tr>`).join("");
   }
   const slotHtml = (id, k, r, ph, list) => r[LK[k]].map((s, i) => `<div class="p27slot"><input type="checkbox" data-sdone="${id}|${k}|${i}" ${s.done ? "checked" : ""} aria-label="Done ${i + 1}">` +
     `<input type="text" maxlength="140" data-stext="${id}|${k}|${i}" value="${esc(s.t)}" placeholder="${esc(ph(i))}"${list ? ` list="${list}"` : ""}></div>`).join("");
@@ -861,9 +1012,9 @@
     hfBusy = true;
     try { const r = await fetch("/api/helper", { signal: AbortSignal.timeout(4000) }); HF = await r.json(); } catch { HF = { ok: false }; }
     hfAt = Date.now(); hfBusy = false;
-    const c = $("p27Trade"); if (c) c.innerHTML = tradeCard();
+    const c = $("p27Trade"); if (c) c.innerHTML = tradeCard(); if ($("hTradeIn")) { $("hTradeIn").innerHTML = tradeCard(); $("hTrade").classList.toggle("hoff", !(HF && HF.ok)); }
   }
-  if (PC) setInterval(() => { if (p27Sub === "today" && $("p27").classList.contains("on") && !document.hidden) loadHF(true); }, 120000);
+  if (PC) setInterval(() => { if (((p27Sub === "today" && $("p27").classList.contains("on")) || $("home").classList.contains("on")) && !document.hidden) loadHF(true); }, 120000);
   const VIEWS27 = {
     today() {
       const d = p27Today(), id = "dy" + ymdId(d), r = get27(id, "day"), isDone = doneSets(), real = todayCT().getFullYear() >= 2027;
@@ -993,7 +1144,77 @@
     else if (b.dataset.tm === "reset") tmReset();
   });
 
-  function renderAll() { renderBills(); renderPay(); renderCal(); renderSpend(); renderSubs(); renderFirst(); renderDate(); renderProg(); renderP27(); }
+  // ---------- Home: this month, next paycheck, debt-free date, progress, today's passage, due next 7 days, Top 3 + habits ----------
+  function renderHome() {
+    const n = nowYm(), done = new Set(S.paid[L.toYm(n)] || []), act = S.bills.filter((b) => b.type !== "plan" || isActivePlan(b)), fixed = act.filter((b) => b.type !== "plan" && (!b.once || billIn(b, n) > 0));
+    const total = act.reduce((t, b) => t + billIn(b, n), 0), paidAmt = fixed.reduce((t, b) => t + partsNow(b, n).filter((p) => done.has(partKey(b, p.part)) || done.has(b.id)).reduce((s, p) => s + p.amt, 0), 0);   // split: each checked part counts
+    const mName = L.fromYm(n).toLocaleDateString("en-US", { month: "long" }), pct = (a, b) => b > 0 ? Math.min(100, Math.max(0, a / b * 100)).toFixed(0) : 0;
+    $("hMonth").innerHTML = `<div class="lbl">${mName} bills</div><div class="hbig">${money2(total)}</div><div class="hbar"><i style="width:${pct(paidAmt, total)}%"></i></div>` +
+      `<div class="hsub">${money2(paidAmt)} checked off · <b class="yellow">${money2(Math.max(0, total - paidAmt))}</b> left · ${fixed.filter((b) => !done.has(b.id)).length} of ${fixed.length} bills to go</div>`;
+    const w = L.paycheckWindows(S.pay, S.bills, 1, S.subs.filter((x) => x.bill === "yearly" && x.mark !== "cancel"))[0];
+    $("hPay").innerHTML = '<div class="lbl">Next paycheck</div>' + (w ? `<div class="hbig">${fmt(w.date)}</div><div class="hsub">${money(w.amount)} in · ${money2(w.total)} of bills on it · <b class="${w.left >= 0 ? "green" : "red"}">${money2(w.left)} left</b></div>`
+      : '<div class="hsub">Type your paycheck on the Paychecks tab.</div><button type="button" class="hlink" data-go="pay">Open Paychecks ›</button>');
+    const ds = debts(), has = ds.some((d) => L.num(d.balance) > 0);
+    let free = '<div class="hsub">Add your debts on Bills to see your date.</div>';
+    if (has && !S.plan) free = '<div class="hsub">Pick Snowball or Avalanche to see your date.</div><button type="button" class="hlink" data-go="first">Which debt first ›</button>';
+    else if (has) {
+      const p = L.simulate(ds, S.plan, L.num(S.extra) || 0, n, S.pin), g = goalYm(), diff = p.endYm == null ? null : g - p.endYm;
+      free = p.stuck ? '<div class="hbig red">Not yet</div><div class="hsub">Payments don\'t cover the interest yet.</div>'
+        : `<div class="hbig">${esc(fmtYm(p.endYm))}</div><div class="hsub">${S.plan === "snowball" ? "Snowball" : "Avalanche"} · goal ${esc(fmtYm(g))} · ${diff >= 0 ? '<b class="green">on track</b>' : `<b class="red">${-diff} mo late</b>`}</div>`;
+    }
+    $("hFree").innerHTML = '<div class="lbl">Debt-free date</div>' + free;
+    const dl = ds.reduce((t, d) => t + (L.num(d.balance) || 0), 0), st = ds.reduce((t, d) => t + Math.max(L.num(d.orig) || 0, L.num(d.balance) || 0), 0), pd = st - dl;
+    $("hProg").innerHTML = `<div class="lbl">Debt paid off</div><div class="hbig">${money(pd)}</div><div class="hbar"><i style="width:${pct(pd, st)}%"></i></div><div class="hsub">${money(dl)} left${st > 0 ? " · " + pct(pd, st) + "% done" : ""}</div>`;
+    const rb = $("p27Read");   // the passage = the same as the 2027 Planner's Today (one source)
+    $("hPass").innerHTML = `<div class="top"><div><small>${esc($("p27Date").textContent)}</small><span class="dn">${esc($("p27Day").textContent)}</span></div><span class="st">🔥 <b style="font-size:20px">${esc($("p27Streak").textContent)}</b> day streak</span></div>` +
+      `<div class="ref">${esc($("p27Ref").textContent)}</div><p>${esc($("p27Text").textContent)}</p><button type="button" class="p27btn" id="hRead" aria-pressed="${rb.getAttribute("aria-pressed")}"${rb.disabled ? " disabled" : ""}>${esc(rb.textContent)}</button>`;
+    const t0 = todayCT(), rows = [];
+    for (let i = 0; i < 7; i++) { const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + i); for (const x of dueOn(d)) rows.push(brow(x.b, d, x.amt, null, true, x.part)); }
+    $("hDue").innerHTML = `<h3>Due next 7 days</h3>${rows.length ? rows.slice(0, 6).join("") : '<p class="empty">Nothing due. 🎉</p>'}<button type="button" class="hlink" data-go="bills">${rows.length > 6 ? "+ " + (rows.length - 6) + " more · " : ""}All bills ›</button>`;   // 6 rows keep Home on one screen
+    const d = p27Today(), ymd = L.toYmd(d), r = get27("dy" + ymdId(d), "day"), isDone = doneSets(), real = todayCT().getFullYear() >= 2027, top = r.top.filter((x) => x.t.trim());
+    $("hToday").innerHTML = `<h3>Top 3 today</h3>${top.length ? top.map((x) => `<div class="br${x.done ? " paid" : ""}"><span class="nochk">${x.done ? "✓" : "○"}</span><span class="n">${esc(x.t)}</span></div>`).join("") : '<p class="empty">Nothing typed yet.</p>'}` +
+      `<h3 style="margin-top:10px">Habits today</h3><div class="hchips">${allHabits().filter((h) => counts(h, d)).map((h) => `<button type="button" class="hchip" data-hh="${h.id}" aria-pressed="${isDone(h.id, ymd)}"${real ? "" : " disabled"}>${isDone(h.id, ymd) ? "✓ " : ""}${esc(h.name)}</button>`).join("")}</div>` +
+      '<button type="button" class="hlink" data-go="p27">Open 2027 Planner ›</button>';
+    // row 3 (no dead space): this month's calendar, debts in payoff order, spending vs limits + subscriptions, trading today (PC)
+    { const m0 = L.fromYm(n), y = m0.getFullYear(), mo = m0.getMonth(), last = new Date(y, mo + 1, 0).getDate(), lead = (m0.getDay() + 6) % 7, today = L.toYmd(todayCT());
+      const pays = L.parseYmd(S.pay.next) && L.num(S.pay.amount) > 0 ? new Set(L.payDates(S.pay, new Date(y, mo + 1, 1)).filter((d) => L.ym(d) === n).map((d) => d.getDate())) : new Set();
+      let nDue = 0, nPaid = 0;
+      let cells = "M T W T F S S".split(" ").map((x) => `<span class="hcw">${x}</span>`).join("") + "<span></span>".repeat(lead);
+      for (let dd = 1; dd <= last; dd++) { const d = new Date(y, mo, dd), due = dueOn(d), open = due.filter((x) => x.b.type === "plan" || !paidKey(x.b, d, x.part));
+        if (due.length) { if (open.length) nDue++; else nPaid++; }
+        const cls = [L.toYmd(d) === today ? "now" : "", pays.has(dd) ? "pay" : "", due.length ? (open.length ? "due" : "done") : ""].filter(Boolean).join(" ");
+        cells += `<span class="hcd ${cls}" title="${esc(fmt(d) + (pays.has(dd) ? " · payday" : "") + (due.length ? " · " + due.map((x) => x.b.name).join(", ") : ""))}">${dd}</span>`; }
+      $("hCal").innerHTML = `<h3>${esc(m0.toLocaleDateString("en-US", { month: "long", year: "numeric" }))}</h3><div class="hcal">${cells}</div><div class="hleg"><span class="hcd due"></span>due <span class="hcd done"></span>paid <span class="hcd pay"></span>payday</div><p class="hsub">This month: ${nDue} day${nDue === 1 ? "" : "s"} with bills due · ${nPaid} all paid · ${pays.size} payday${pays.size === 1 ? "" : "s"}</p>`; }
+    { const order = S.plan && has ? L.simulate(ds, S.plan, L.num(S.extra) || 0, n, S.pin).order : ds.filter((d) => L.num(d.balance) > 0).map((d) => ({ id: d.id, name: d.name, paidOffYm: null }));
+      $("hDebts").innerHTML = `<h3>Debts${S.plan ? " · " + (S.plan === "snowball" ? "snowball" : "avalanche") + " order" : ""}</h3>` + (order.length ? order.slice(0, 7).map((o, i) => {
+        const d = ds.find((x) => x.id === o.id) || {}, b = L.num(d.balance) || 0, s0 = Math.max(L.num(d.orig) || 0, b);
+        return `<div class="hdebt"><div class="hdr"><span>${i + 1}. ${esc(o.name)}</span><span class="muted">${money(b)}${o.paidOffYm != null ? " · " + esc(fmtYm(o.paidOffYm)) : ""}</span></div><div class="hbar"><i style="width:${pct(s0 - b, s0)}%"></i></div></div>`; }).join("") +
+        (order.length > 7 ? `<p class="hsub">+ ${order.length - 7} more on Progress</p>` : "") : '<p class="empty">No debts yet.</p>') + '<button type="button" class="hlink" data-go="prog">Progress ›</button>'; }
+    { const cur = L.toYm(n), lim = S.cats.filter((c) => L.num(c.limit) > 0).map((c) => ({ c, s: spentIn(c.id, cur), l: L.num(c.limit) })).sort((a, b) => (b.c.food ? 1 : 0) - (a.c.food ? 1 : 0) || b.s / b.l - a.s / a.l).slice(0, 4);
+      const subsOn = S.subs.filter((x) => x.mark !== "cancel"), t0 = todayCT(), t0d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate()),
+        nextSub = (x) => { if (x.bill === "yearly") return L.nextRenewal(x, t0d); const dy = Number(x.day); if (!(dy >= 1 && dy <= 31)) return null; let d = L.dueDate(t0d.getFullYear(), t0d.getMonth(), dy); if (d < t0d) d = L.dueDate(t0d.getFullYear(), t0d.getMonth() + 1, dy); return d; },   // monthly: this month's day, or next month's if it passed
+        next = subsOn.map((x) => ({ x, d: nextSub(x) })).filter((r) => r.d).sort((a, b) => a.d - b.d).slice(0, 3);
+      $("hSpend").innerHTML = '<h3>Spending vs limits</h3>' + (lim.length ? lim.map(({ c, s, l }) => `<div class="hdebt"><div class="hdr"><span>${c.food ? "🍔 " : ""}${esc(c.name)}</span><span class="${s > l ? "red" : s >= 0.85 * l ? "yellow" : "muted"}">${money(s)} of ${money(l)}</span></div><div class="hbar ${s > l ? "over" : ""}"><i style="width:${pct(s, l)}%"></i></div></div>`).join("")
+        : '<p class="hsub">Set limits on the Spending tab to track them here.</p>') +
+        `<h3 style="margin-top:10px">Subscriptions · ${money2(subTotal())}/mo</h3>` + (next.length ? next.map((r) => `<div class="br"><span class="d">${r.d.getMonth() + 1}/${r.d.getDate()}</span><span class="n">${esc(r.x.name)}</span><span class="a">${money2(L.num(r.x.amt) || 0)}</span></div>`).join("") : '<p class="hsub">None yet.</p>'); }
+    { const t0 = todayCT(), s0 = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate()), wk = []; let tot = 0;
+      for (let i = 0; i < 7; i++) { const d = new Date(s0.getFullYear(), s0.getMonth(), s0.getDate() + i); for (const x of dueOn(d)) if (x.b.type === "plan" || !paidKey(x.b, d, x.part)) { wk.push(x); tot += L.num(x.amt) || 0; } }
+      const pw = L.parseYmd(S.pay.next) && L.num(S.pay.amount) > 0 ? L.paycheckWindows(S.pay, S.bills, 2, S.subs.filter((x) => x.bill === "yearly" && x.mark !== "cancel")) : [];
+      $("hTrade").innerHTML = '<div id="hTradeIn">' + tradeCard() + '</div><div class="hweek"><h3>This week</h3>' +
+        `<div class="br"><span class="n">Bills still to pay (7 days)</span><span class="a">${wk.length} · ${money2(tot)}</span></div>` +
+        pw.map((w) => `<div class="br"><span class="n">${esc(fmt(w.date))} paycheck</span><span class="a ${w.left < 0 ? "red" : "green"}">left ${money2(w.left)}</span></div>`).join("") + "</div>"; }
+    $("hTrade").classList.toggle("hoff", !(PC && HF && HF.ok));   // helper off: This week goes first, no gap
+    if (PC && $("home").classList.contains("on")) loadHF(false);
+  }
+  $("home").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.go) { showTab(b.dataset.go); window.scrollTo(0, 0); }
+    else if (b.id === "hRead") { $("p27Read").click(); renderHome(); }
+    else if (b.dataset.hh) { toggleHabit(b.dataset.hh, L.toYmd(p27Today())); renderAll(); }
+  });
+  $("home").addEventListener("change", (e) => { const id = e.target.dataset.bpaid; if (id) setPaid(id, Number(e.target.dataset.ym), e.target.checked); });
+
+  function renderAll() { renderBills(); renderPay(); renderCal(); renderSpend(); renderSubs(); renderFirst(); renderDate(); renderProg(); renderP27(); renderHome(); }
   // ---------- phone: Sync (1 = open the sync file from OneDrive, 2 = save it back) ----------
   async function syncOpen(file) {
     try {
@@ -1021,6 +1242,6 @@
 
   patPick(""); showDebtFields(); subFields(); renderAll();
   // the helper's "2027 Planner" button opens 127.0.0.1:8791/#p27: start on that tab (only names of real tabs count)
-  { const h = location.hash.slice(1); if ([...document.querySelectorAll("#tabs button")].some((b) => b.dataset.t === h)) showTab(h); }
+  { const h = location.hash.slice(1); if ([...document.querySelectorAll("#tabs button")].some((b) => b.dataset.t === h)) { showTab(h); const top = () => window.scrollTo(0, 0); top(); addEventListener("load", () => setTimeout(top, 0), { once: true }); } }   // the browser jumps to #section on load; start at the top
   if (PC) checkBackup(); else say(hasData(S) ? "Saved on this phone. Tap Sync to share with your PC." : "Nothing saved yet. Your numbers stay on this phone; Sync shares them with your PC.");
 })();

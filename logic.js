@@ -39,15 +39,46 @@
   const mod = (a, n) => ((a % n) + n) % n;
   // amount of a bill in month k (month index). A pattern starts at patStart (its 1st amount); months before it count backwards.
   function amountFor(bill, k) {
+    if (bill && bill.once) { const d = parseYmd(bill.once); return d && ym(d) === k ? Math.max(0, num(bill.amount) || 0) : 0; }   // one-time: only its own month
     if (bill && okPattern(bill.pattern)) { const s = parseYm(bill.patStart); return s == null ? bill.pattern.reduce((x, y) => x + y, 0) / bill.pattern.length : bill.pattern[mod(k - s, bill.pattern.length)]; }   // no start month = the average
     return Math.max(0, num(bill && bill.amount) || 0);
   }
-  const avgAmount = (bill) => okPattern(bill && bill.pattern) ? bill.pattern.reduce((a, b) => a + b, 0) / bill.pattern.length : Math.max(0, num(bill && bill.amount) || 0);
+  const avgAmount = (bill) => bill && bill.once ? 0 : okPattern(bill && bill.pattern) ? bill.pattern.reduce((a, b) => a + b, 0) / bill.pattern.length : Math.max(0, num(bill && bill.amount) || 0);
   // "200, 400" -> [200, 400]; null if not 2-12 amounts of 0 or more
   function parsePattern(str) {
     const parts = String(str || "").split(/[,/;]|\s+then\s+/i).map((x) => x.trim()).filter(Boolean);
     const vals = parts.map(num); return parts.length >= 2 && parts.length <= 12 && vals.every((v) => Number.isFinite(v) && v >= 0) ? vals.map((v) => Math.round(v * 100) / 100) : null;
   }
+
+  // ---------- split payments + one-time bills ----------
+  // Paydays inside month k by the pay schedule, before or after pay.next (the schedule repeats both ways).
+  function payDaysIn(pay, k) {
+    const start = parseYmd(pay && pay.next); if (!start || !PER_YEAR[pay.sched]) return [];
+    const m = fromYm(k), y = m.getFullYear(), mo = m.getMonth();
+    if (pay.sched === "semimonthly") return [new Date(y, mo, 1), new Date(y, mo, 15)];
+    if (pay.sched === "monthly") return [dueDate(y, mo, start.getDate())];
+    const step = pay.sched === "weekly" ? 7 : 14, first = new Date(y, mo, 1), days = Math.round((first - start) / DAY);
+    let x = new Date(start.getFullYear(), start.getMonth(), start.getDate() + Math.ceil(days / step) * step); const out = [];
+    while (ym(x) === k) { out.push(x); x = new Date(x.getFullYear(), x.getMonth(), x.getDate() + step); }
+    return out;
+  }
+  // split = { n: 2 | 3 } (even, one part per paycheck of the month) or { n, parts: [{ amt, day }] } (amounts + days typed in the form)
+  const okSplit = (sp) => !!sp && (sp.n === 2 || sp.n === 3) && (sp.parts === undefined || (Array.isArray(sp.parts) && sp.parts.length === sp.n &&
+    sp.parts.every((p) => p && Number.isFinite(p.amt) && p.amt >= 0 && Number.isInteger(p.day) && p.day >= 1 && p.day <= 31)));
+  const cents = (v) => Math.round(v * 100) / 100;
+  // the payments of a fixed bill / debt in month k: [{ i, n, date, amt }] (i = 0 when not split). Plans are not handled here.
+  // Even split: equal parts (odd cents on the last), on the month's paydays in order; no paycheck set (or fewer paydays
+  // than parts) = the rest go every 14 days from the due day, inside the month.
+  function partsFor(bill, k, pay) {
+    const m = fromYm(k), y = m.getFullYear(), mo = m.getMonth(), total = amountFor(bill, k);
+    if (bill.once) { const d = parseYmd(bill.once); return d && ym(d) === k ? [{ i: 0, n: 1, date: d, amt: total }] : []; }
+    const sp = bill.split; if (!okSplit(sp)) return [{ i: 0, n: 1, date: dueDate(y, mo, bill.due), amt: total }];
+    if (sp.parts) return sp.parts.map((p, j) => ({ i: j + 1, n: sp.n, date: dueDate(y, mo, p.day), amt: cents(p.amt) })).sort((a, b) => a.date - b.date || a.i - b.i);
+    const pd = payDaysIn(pay, k), each = Math.floor(total / sp.n * 100) / 100, out = [];
+    for (let j = 0; j < sp.n; j++) out.push({ i: j + 1, n: sp.n, date: pd[j] || dueDate(y, mo, Math.min(31, (Number(bill.due) || 1) + 14 * j)), amt: j === sp.n - 1 ? cents(total - each * (sp.n - 1)) : each });
+    return out.sort((a, b) => a.date - b.date || a.i - b.i);
+  }
+  const splitTotal = (sp) => sp && sp.parts ? cents(sp.parts.reduce((t, p) => t + p.amt, 0)) : null;
 
   // ---------- APR from last month's interest ----------
   // APR typed = used. No APR but interest $ + balance = estimate: interest ÷ balance × 12. Neither = 0 (missing).
@@ -98,7 +129,7 @@
       const a = ds[i], b = ds[i + 1], due = [];
       for (let k = ym(a); k <= ym(b); k++) {
         const m = fromYm(k);
-        for (const bill of bills) { if (bill.type === "plan") continue; const d = dueDate(m.getFullYear(), m.getMonth(), bill.due); if (d >= a && d < b) due.push({ bill, date: d, amt: amountFor(bill, k) }); }
+        for (const bill of bills) { if (bill.type === "plan") continue; for (const p of partsFor(bill, k, pay)) if (p.date >= a && p.date < b) due.push({ bill, date: p.date, amt: p.amt, part: p.n > 1 ? p : null }); }
       }
       for (const bill of bills) if (bill.type === "plan") for (const d of planDates(bill)) if (d >= a && d < b) due.push({ bill, date: d, amt: Math.max(0, num(bill.amount) || 0) });
       for (const s of yearly || []) for (const d of renewalsBetween(s, a, b)) due.push({ sub: s, date: d, amt: Math.max(0, num(s.amt) || 0) });
@@ -132,9 +163,13 @@
   // Debt payments checked off on Progress ("Lower the balance?") are saved as payment RECORDS, never as a balance edit:
   // balance shown = the typed balance − payments recorded AFTER it was typed (a newly typed balance already includes them).
   // One per debt per month counts (if PC + phone both recorded the same month before syncing, the newest one counts).
+  // Split debts: one per PART per month. The part is in the record's id ("q" + yyyymm + part + bill id), so an older copy
+  // that rebuilds records field by field still keeps it, and PC + phone checking the same part make the same record.
+  const partPayId = (billId, ymStr, i) => ("q" + String(ymStr).replace("-", "") + i + billId).slice(0, 24);
+  const payPart = (p) => { const m = /^q(\d{4})(\d{2})([1-3])/.exec(String(p && p.id || "")); return m && p.ym === m[1] + "-" + m[2] ? +m[3] : 0; };
   function payRecords(pays, billId) {
     const best = new Map();
-    for (const p of pays || []) if (p && p.bill === billId) { const o = best.get(p.ym); if (!o || p.t > o.t || (p.t === o.t && p.id > o.id)) best.set(p.ym, p); }
+    for (const p of pays || []) if (p && p.bill === billId) { const key = p.ym + "|" + payPart(p), o = best.get(key); if (!o || p.t > o.t || (p.t === o.t && p.id > o.id)) best.set(key, p); }
     return [...best.values()];
   }
   function paidSince(bill, pays) { const at = Number(bill.balAt) || 0; return payRecords(pays, bill.id).filter((p) => p.t > at).reduce((s, p) => s + (num(p.amt) || 0), 0); }
@@ -167,6 +202,7 @@
   }
 
   const api = { num, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, compareFacts, payRecords, paidSince, effBalance, payTime, balTime, extraNeeded, paymentFor, DAY,
+    payDaysIn, okSplit, partsFor, splitTotal, partPayId, payPart,
     okPattern, amountFor, avgAmount, parsePattern, aprOf, subMonthly, renewalsBetween, nextRenewal, planLeftN, planLeft, planDates, planPaid, planMonthly, PLAN_PER_YEAR };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.DPL = api;
 })(typeof self !== "undefined" ? self : this);

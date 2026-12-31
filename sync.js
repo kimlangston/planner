@@ -11,6 +11,15 @@
   const setF = (d, k, v) => { if (k.startsWith("t:")) { if (v === undefined) delete d.targets[k.slice(2)]; else d.targets[k.slice(2)] = v; }
     else if (k.startsWith("p:")) { if (v === undefined) delete d.paid[k.slice(2)]; else d.paid[k.slice(2)] = v; } else d[k] = v; };
 
+  // Split parts ("id#2" paid marks): a new copy writes pv = a fingerprint of its whole paid map. An older copy can't keep it
+  // true: it drops part marks when it merges, and any check-off it makes changes the map, so its pv stops matching.
+  function partSig(paid) {
+    const txt = Object.keys(paid || {}).sort().map((m) => m + ":" + [...new Set(Array.isArray(paid[m]) ? paid[m].map(String) : [])].sort().join(",")).join(";");
+    let h = 0x811c9dc5; for (let i = 0; i < txt.length; i++) { h ^= txt.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }   // FNV-1a
+    return "s" + h.toString(36) + "." + txt.length;
+  }
+  const knows = (d) => !!d && typeof d.pv === "string" && d.pv === partSig(d.paid);
+
   // Called on every save: compares with the last saved copy and stamps what changed with `now`.
   // rows: r.u = when the row last changed; doc.gone[id] = when it was deleted; doc.fu[key] = when a setting last changed.
   function stamp(prev, next, now) {
@@ -27,6 +36,7 @@
     const keys = new Set([...fieldKeys(prev || {}), ...fieldKeys(out)]);
     for (const k of keys) if (!same(getF(prev || {}, k), getF(out, k))) out.fu[k] = now; else if (out.fu[k] == null) out.fu[k] = base;
     for (const [id, t] of Object.entries(out.gone)) if (now - t > KEEP_GONE_MS) delete out.gone[id];
+    out.pv = partSig(out.paid);   // this copy knows split parts
     return out;
   }
 
@@ -62,17 +72,28 @@
     const byName = new Map(), remap = {};
     out.cats = out.cats.filter((c) => { const k = String(c.name || "").trim().toLowerCase(); if (!k) return true; const keepC = byName.get(k); if (keepC) { remap[c.id] = keepC.id; return false; } byName.set(k, c); return true; });
     if (Object.keys(remap).length) out.spend = out.spend.map((x) => (remap[x.cat] ? { ...x, cat: remap[x.cat] } : x));
+    // split parts: an older copy (no pv) can't show or tick parts, so it never means to un-tick one. When only one side knows parts,
+    // the part marks ("id#n") come from that side, whatever the newer month list says (both merge orders give the same result).
+    const isPart = (x) => /#[1-3]$/.test(String(x));
+    const ka = knows(a), kb = knows(b);
+    if (ka !== kb) {
+      const pvSide = ka ? a : b;
+      for (const m of new Set([...Object.keys(out.paid), ...Object.keys(pvSide.paid || {})])) {
+        const own = Array.isArray(out.paid[m]) ? out.paid[m].filter((x) => !isPart(x)) : [], parts = (Array.isArray((pvSide.paid || {})[m]) ? pvSide.paid[m] : []).filter(isPart);
+        if (own.length || parts.length || out.paid[m] !== undefined) out.paid[m] = [...own, ...parts];
+      }
+    }
     // a target / pin / paid mark for a bill that no longer exists goes
     const bills = new Set(out.bills.map((x) => x.id));
     for (const id of Object.keys(out.targets)) if (!bills.has(id)) delete out.targets[id];
-    for (const [m, ids] of Object.entries(out.paid)) out.paid[m] = Array.isArray(ids) ? ids.filter((x) => bills.has(x)) : [];
+    for (const [m, ids] of Object.entries(out.paid)) out.paid[m] = Array.isArray(ids) ? ids.filter((x) => bills.has(String(x).replace(/#[1-3]$/, ""))) : [];   // "id#2" = part 2 of a split bill
     out.pays = out.pays.filter((p) => bills.has(p.bill));
     if (out.pin && !bills.has(out.pin)) out.pin = "";
     const cats = new Set(out.cats.map((c) => c.id));
     out.spend = out.spend.map((x) => (x.cat && !cats.has(x.cat) ? { ...x, cat: "" } : x));
-    out.savedAt = Math.max(A, B);
+    out.savedAt = Math.max(A, B); if (ka || kb) out.pv = partSig(out.paid); else delete out.pv;
     return { doc: out, report };
   }
 
-  return { stamp, merge, LISTS, FIELDS };
+  return { stamp, merge, LISTS, FIELDS, partSig };
 });

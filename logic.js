@@ -5,8 +5,10 @@
   const num = (v) => { const n = typeof v === "number" ? v : parseFloat(String(v ?? "").replace(/[$,\s]/g, "")); return Number.isFinite(n) ? n : NaN; };
   const ym = (d) => d.getFullYear() * 12 + d.getMonth();                    // month index
   const fromYm = (k) => new Date(Math.floor(k / 12), k % 12, 1);
-  const parseYmd = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); if (!m) return null; const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getMonth() === +m[2] - 1 ? d : null; };
-  const parseYm = (s) => { const m = /^(\d{4})-(\d{2})$/.exec(String(s || "")); return m && +m[2] >= 1 && +m[2] <= 12 ? (+m[1]) * 12 + (+m[2] - 1) : null; };
+  // years 2000-2099 only: a half-typed year (Chrome gave "0002") is not a date
+  const okYear = (y) => y >= 2000 && y <= 2099;
+  const parseYmd = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); if (!m || !okYear(+m[1])) return null; const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getMonth() === +m[2] - 1 ? d : null; };
+  const parseYm = (s) => { const m = /^(\d{4})-(\d{2})$/.exec(String(s || "")); return m && okYear(+m[1]) && +m[2] >= 1 && +m[2] <= 12 ? (+m[1]) * 12 + (+m[2] - 1) : null; };
   const toYmd = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   const toYm = (k) => { const d = fromYm(k); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
   const daysIn = (y, m) => new Date(y, m + 1, 0).getDate();

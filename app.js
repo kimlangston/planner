@@ -132,6 +132,19 @@
     document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === t));
   });
 
+  // ---------- Month + Year dropdowns (Chrome's month box took a half-typed year: "December 0002") ----------
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function ymPick(attrs, value, y0, y1, label) {   // a saved year outside y0..y1 is still listed, so nothing is lost
+    const k = L.parseYm(value), vy = k == null ? null : Math.floor(k / 12), vm = k == null ? null : (k % 12) + 1, ys = [];
+    for (let y = Math.min(y0, vy ?? y0); y <= Math.max(y1, vy ?? y1); y++) ys.push(y);
+    return `<span class="ymp" ${attrs}><select data-ymm aria-label="${esc(label)} month"><option value="">Month</option>${MON.map((n, i) => `<option value="${String(i + 1).padStart(2, "0")}"${vm === i + 1 ? " selected" : ""}>${n}</option>`).join("")}</select>` +
+      `<select data-ymy aria-label="${esc(label)} year"><option value="">Year</option>${ys.map((y) => `<option${vy === y ? " selected" : ""}>${y}</option>`).join("")}</select></span>`;
+  }
+  // "YYYY-MM" when both are picked, "" when both are blank, null while only one is picked (wait for the other)
+  const ymRead = (w) => { const m = w.querySelector("[data-ymm]").value, y = w.querySelector("[data-ymy]").value; return m && y ? y + "-" + m : m || y ? null : ""; };
+  const thisYear = () => todayCT().getFullYear();
+  const patPick = (v) => { $("patStartPick").innerHTML = ymPick('data-pat="1"', v, thisYear() - 1, thisYear() + 2, "First amount"); };
+
   // ---------- bills ----------
   // types: fixed | debt | plan (installment plan: Klarna, Afterpay, Affirm…). Fixed + debt may have amounts that change by month.
   let editId = null;
@@ -151,7 +164,7 @@
     $("billSubmit").textContent = editId ? "Save changes" : plan ? "Add plan" : "Add bill";
   }
   bf.type.addEventListener("change", showDebtFields); bf.alt.addEventListener("change", showDebtFields);
-  function resetBillForm() { editId = null; bf.reset(); $("billFormTitle").textContent = "Add a bill"; $("billCancel").hidden = true; showDebtFields(); }
+  function resetBillForm() { editId = null; bf.reset(); patPick(""); $("billFormTitle").textContent = "Add a bill"; $("billCancel").hidden = true; showDebtFields(); }
   $("billCancel").addEventListener("click", () => { resetBillForm(); msg("billMsg", ""); });
   bf.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -172,7 +185,8 @@
       let amount, pattern = null, patStart = "";
       if (alt) {
         pattern = L.parsePattern(bf.pattern.value); if (!pattern) return msg("billMsg", "Type 2 to 12 amounts in order, like 200, 400.", true);
-        patStart = L.parseYm(bf.patStart.value) != null ? bf.patStart.value : L.toYm(nowYm());
+        const ps = ymRead($("patStartPick").firstElementChild); if (ps === null) return msg("billMsg", "Pick both the month and the year for the first amount (or neither = this month).", true);
+        patStart = ps && L.parseYm(ps) != null ? ps : L.toYm(nowYm());
         amount = Math.round(L.avgAmount({ pattern }) * 100) / 100;   // the average, for anything that needs one number
       } else { amount = pos(bf.amount.value); if (!Number.isFinite(amount)) return msg("billMsg", "Amount must be a number, 0 or more.", true); }
       let balance = "", apr = "", intAmt = "";
@@ -207,11 +221,11 @@
       else msg("billMsg", "Marked paid: " + b.name + " (" + b.made + " of " + b.total + ").");
       $("billMsg").classList.toggle("celebrate", b.made >= b.total);
     } else if (d.edit) {
-      editId = id; bf.reset(); bf.name.value = b.name; bf.type.value = b.type;
+      editId = id; bf.reset(); patPick(""); bf.name.value = b.name; bf.type.value = b.type;
       if (b.type === "plan") { bf.provider.value = b.provider || "Other"; bf.amount.value = b.amount; bf.total.value = b.total; bf.made.value = b.made; bf.psched.value = b.sched; bf.next.value = b.next || ""; }
       else {
         bf.due.value = b.due; bf.balance.value = b.balance ?? ""; bf.apr.value = b.apr ?? ""; bf.intAmt.value = b.intAmt ?? "";
-        if (L.okPattern(b.pattern)) { bf.alt.checked = true; bf.pattern.value = b.pattern.join(", "); bf.patStart.value = b.patStart || ""; } else bf.amount.value = b.amount;
+        if (L.okPattern(b.pattern)) { bf.alt.checked = true; bf.pattern.value = b.pattern.join(", "); patPick(b.patStart || ""); } else bf.amount.value = b.amount;
       }
       $("billFormTitle").textContent = "Edit " + b.name; $("billCancel").hidden = false; showDebtFields(); bf.name.focus();
     } else twoClick(e.target, () => {
@@ -256,12 +270,15 @@
   function readPay() {
     const amt = $("payAmt").value.trim(), a = pos(amt);
     if (amt && !Number.isFinite(a)) return msg("payMsg", "Paycheck must be a number.", true);
-    S.pay = { sched: $("paySched").value, amount: amt ? a : "", next: $("payNext").value }; msg("payMsg", ""); save(); renderAll();
+    const nx = $("payNext").value;
+    // while typing: a half-filled box (badInput) or a half-typed year (Chrome sends 0002, 0020, 0202 on the way to 2027) = wait, save nothing
+    if ($("payNext").validity.badInput || (nx && !L.parseYmd(nx))) return;
+    S.pay = { sched: $("paySched").value, amount: amt ? a : "", next: nx }; msg("payMsg", ""); save(); renderAll();
   }
   ["paySched", "payNext"].forEach((id) => $(id).addEventListener("change", readPay));
   $("payAmt").addEventListener("change", readPay);
   function renderPay() {
-    $("paySched").value = S.pay.sched; if (document.activeElement !== $("payAmt")) $("payAmt").value = S.pay.amount; $("payNext").value = S.pay.next;
+    $("paySched").value = S.pay.sched; if (document.activeElement !== $("payAmt")) $("payAmt").value = S.pay.amount; if (document.activeElement !== $("payNext")) $("payNext").value = S.pay.next;
     const start = L.parseYmd(S.pay.next);
     if (!start || !(L.num(S.pay.amount) > 0)) { $("payList").innerHTML = '<p class="empty">Type your usual paycheck and your next payday above.</p>'; return; }
     const ds = L.payDates(S.pay, new Date(start.getFullYear(), start.getMonth() + 3, start.getDate()));
@@ -424,15 +441,16 @@
   function setExtra(v) { const n = pos(v); S.extra = Number.isFinite(n) ? Math.min(n, 100000) : 0; save(); renderAll(); }
   $("extra").addEventListener("input", (e) => setExtra(e.target.value));
   $("extraNum").addEventListener("change", (e) => setExtra(e.target.value));
-  $("goal").addEventListener("change", (e) => { if (L.parseYm(e.target.value) != null) { S.goal = e.target.value; save(); renderAll(); } });
+  $("goal").addEventListener("change", () => { const v = ymRead($("goal").firstElementChild); if (v && L.parseYm(v) != null) { S.goal = v; save(); renderAll(); } });
   $("targetTable").addEventListener("change", (e) => {
-    const id = e.target.dataset.tgt; if (!id) return;
-    if (e.target.value && L.parseYm(e.target.value) != null) S.targets[id] = e.target.value; else delete S.targets[id];
+    const w = e.target.closest("[data-tgt]"); if (!w) return; const id = w.dataset.tgt, v = ymRead(w);
+    if (v === null) return;   // only month or only year picked so far: wait for the other
+    if (v && L.parseYm(v) != null) S.targets[id] = v; else delete S.targets[id];
     save(); renderAll();
   });
   $("targetTable").addEventListener("click", (e) => { const id = e.target.dataset.pinme; if (id) { S.pin = S.pin === id ? "" : id; save(); renderAll(); } });
   function renderDate() {
-    $("goal").value = S.goal; if (document.activeElement !== $("extraNum")) $("extraNum").value = S.extra || ""; $("extra").value = Math.min(2000, S.extra || 0);
+    if (!$("goal").contains(document.activeElement) || !$("goal").firstElementChild) $("goal").innerHTML = ymPick("", S.goal, thisYear(), thisYear() + 10, "Goal"); if (document.activeElement !== $("extraNum")) $("extraNum").value = S.extra || ""; $("extra").value = Math.min(2000, S.extra || 0);
     const ds = debts(), has = ds.some((d) => L.num(d.balance) > 0), g = goalYm(), x = L.num(S.extra) || 0, n = nowYm();
     if (!has) { $("dateStats").innerHTML = '<p class="empty">Add your debts on the Bills tab first.</p>'; $("cutBox").innerHTML = ""; $("targetTable").innerHTML = ""; return; }
     if (!S.plan) { $("dateStats").innerHTML = '<p class="empty">Pick Snowball or Avalanche on "Which debt first" to see your dates.</p>'; $("cutBox").innerHTML = ""; }
@@ -461,8 +479,8 @@
         const need = months == null ? null : L.paymentFor(d.balance, d.apr, months);
         const planYm = p ? (p.order.find((o) => o.id === d.id) || {}).paidOffYm : null;
         const hits = tk == null || !p ? "" : planYm != null && planYm <= tk ? '<span class="tag ok">Yes</span>' : '<span class="tag over">No</span>';
-        return `<tr><td>${esc(d.name)}</td><td class=num>${money(L.num(d.balance))}</td><td><input type="month" data-tgt="${d.id}" value="${esc(t)}" aria-label="Paid off by for ${esc(d.name)}" style="width:150px"></td>
-          <td class=num>${need == null ? "–" : need === Infinity ? '<span class="red">month passed</span>' : money(need)}</td><td class=num>${p ? fmtYm(planYm) : '<span class="muted">pick a plan</span>'}</td><td>${hits}</td>
+        return `<tr><td>${esc(d.name)}</td><td class=num>${money(L.num(d.balance))}</td><td>${ymPick(`data-tgt="${d.id}"`, t, thisYear(), thisYear() + 10, "Paid off by for " + d.name)}</td>
+          <td class=num>${need == null ? "–" : need === Infinity ? '<span class="red">that month has passed; pick a later one</span>' : money(need)}</td><td class=num>${p ? fmtYm(planYm) : '<span class="muted">pick a plan</span>'}</td><td>${hits}</td>
           <td><button type="button" class="btn ${S.pin === d.id ? "" : "ghost "}small" data-pinme="${d.id}">${S.pin === d.id ? "Pinned first" : "Pin first"}</button></td></tr>`;
       }).join("") + "</table>";
   }
@@ -513,6 +531,6 @@
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});   // works offline after the first visit
   }
 
-  showDebtFields(); subFields(); renderAll();
+  patPick(""); showDebtFields(); subFields(); renderAll();
   if (PC) checkBackup(); else say(hasData(S) ? "Saved on this phone. Tap Sync to share with your PC." : "Nothing saved yet. Your numbers stay on this phone; Sync shares them with your PC.");
 })();

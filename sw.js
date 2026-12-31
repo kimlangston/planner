@@ -1,5 +1,5 @@
 // Offline: keeps the app's own files on the phone. Never stores or sends your numbers (those stay in the phone's storage).
-const CACHE = "debt-planner-v3";   // bump on every phone publish (v1 = first publish, v2 = the sync-fix republish f7ccd7e kept v1)
+const CACHE = "debt-planner-v4";   // bump on every phone publish (v3 = features 1-5, v4 = year/date hotfix)
 const FILES = ["./", "./index.html", "./logic.js", "./sync.js", "./app.js", "./manifest.webmanifest", "./icon-180.png", "./icon-512.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

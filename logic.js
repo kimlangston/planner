@@ -129,6 +129,21 @@
   }
 
   // Extra $/month (on top of minimums) needed to be debt-free by goalYm. null = no debts; Infinity = not possible in 50 years.
+  // Debt payments checked off on Progress ("Lower the balance?") are saved as payment RECORDS, never as a balance edit:
+  // balance shown = the typed balance − payments recorded AFTER it was typed (a newly typed balance already includes them).
+  // One per debt per month counts (if PC + phone both recorded the same month before syncing, the newest one counts).
+  function payRecords(pays, billId) {
+    const best = new Map();
+    for (const p of pays || []) if (p && p.bill === billId) { const o = best.get(p.ym); if (!o || p.t > o.t || (p.t === o.t && p.id > o.id)) best.set(p.ym, p); }
+    return [...best.values()];
+  }
+  function paidSince(bill, pays) { const at = Number(bill.balAt) || 0; return payRecords(pays, bill.id).filter((p) => p.t > at).reduce((s, p) => s + (num(p.amt) || 0), 0); }
+  // clocks differ between devices: a payment always counts after the balance it lowers, and a retyped balance always comes after
+  // every payment this device already knows about (e.g. a phone a few minutes behind or ahead of the PC)
+  const payTime = (bill, now) => Math.max(now, (Number(bill.balAt) || 0) + 1);
+  const balTime = (bill, pays, now) => Math.max(now, ...(pays || []).filter((p) => p.bill === bill.id).map((p) => (Number(p.t) || 0) + 1));
+  function effBalance(bill, pays) { const b = num(bill.balance); if (!Number.isFinite(b)) return bill.balance; return Math.max(0, Math.round((b - paidSince(bill, pays)) * 100) / 100); }
+
   // Snowball vs Avalanche facts (same money in both). null = a plan is stuck. Facts only; the pick stays hers.
   function compareFacts(sb, av) {
     if (!sb || !av || sb.stuck || av.stuck || !sb.order.length) return null;
@@ -151,7 +166,7 @@
     const r = apr / 1200; return r === 0 ? balance / months : balance * r / (1 - Math.pow(1 + r, -months));
   }
 
-  const api = { num, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, compareFacts, extraNeeded, paymentFor, DAY,
+  const api = { num, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, compareFacts, payRecords, paidSince, effBalance, payTime, balTime, extraNeeded, paymentFor, DAY,
     okPattern, amountFor, avgAmount, parsePattern, aprOf, subMonthly, renewalsBetween, nextRenewal, planLeftN, planLeft, planDates, planPaid, planMonthly, PLAN_PER_YEAR };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.DPL = api;
 })(typeof self !== "undefined" ? self : this);

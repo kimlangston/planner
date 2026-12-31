@@ -1,7 +1,7 @@
 // Debt planner sync: PC + phone, newer wins per row/setting, merge when both changed.
 // No network, no logins: this only stamps and merges two saved copies. Works in the page (window.DPS) and in Node.
 (function (root, f) { if (typeof module === "object" && module.exports) module.exports = f(); else root.DPS = f(); })(this, function () {
-  const LISTS = ["bills", "cats", "spend", "subs"];
+  const LISTS = ["bills", "cats", "spend", "subs", "pays"];   // pays = debt payments checked off (records, one id each)
   const FIELDS = ["pay", "goal", "extra", "plan", "pin", "foodTarget", "planStart"];
   const KEEP_GONE_MS = 400 * 864e5;   // remember deletes ~13 months so an old phone copy can't bring a row back
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -66,6 +66,7 @@
     const bills = new Set(out.bills.map((x) => x.id));
     for (const id of Object.keys(out.targets)) if (!bills.has(id)) delete out.targets[id];
     for (const [m, ids] of Object.entries(out.paid)) out.paid[m] = Array.isArray(ids) ? ids.filter((x) => bills.has(x)) : [];
+    out.pays = out.pays.filter((p) => bills.has(p.bill));
     if (out.pin && !bills.has(out.pin)) out.pin = "";
     const cats = new Set(out.cats.map((c) => c.id));
     out.spend = out.spend.map((x) => (x.cat && !cats.has(x.cat) ? { ...x, cat: "" } : x));

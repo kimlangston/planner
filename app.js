@@ -18,7 +18,7 @@
 
   // fixed ids so the PC and the phone start with the SAME default categories (no doubles after the first sync)
   const DEFAULT_CATS = () => [["defgroceries", "Groceries"], ["deffooddelivery", "Food delivery", true], ["defgas", "Gas"], ["defshopping", "Shopping"], ["deffun01", "Fun"]].map(([id, name, food]) => ({ id, name, limit: "", food: !!food }));
-  const blank = () => ({ v: 1, savedAt: 0, bills: [], pay: { sched: "biweekly", amount: "", next: "" }, cats: DEFAULT_CATS(), spend: [], subs: [],
+  const blank = () => ({ v: 1, savedAt: 0, bills: [], pay: { sched: "biweekly", amount: "", next: "" }, cats: DEFAULT_CATS(), spend: [], subs: [], pays: [],
     foodTarget: "", extra: 0, plan: "", pin: "", goal: "2027-12", targets: {}, paid: {}, planStart: null });
   // Accept a saved copy, filling anything missing (belt and braces; the CSP already blocks scripts): only known
   // types/marks, only ids shaped like uid(), whole-number days, so nothing odd from a file ever reaches innerHTML.
@@ -46,11 +46,14 @@
     const spend = arr(o.spend).filter((x) => L.parseYmd(x.date)).map((x) => ({ ...x, cat: catIds.has(x.cat) ? x.cat : "", note: String(x.note ?? "") }));
     const subs = arr(o.subs).filter((x) => day(x.day) != null).map((x) => { const y = { ...x, day: day(x.day), name: String(x.name ?? ""), mark: x.mark === "keep" || x.mark === "cancel" ? x.mark : "" };
       if (y.bill === "yearly" && L.parseYmd(y.renew)) y.day = L.parseYmd(y.renew).getDate(); else { y.bill = "monthly"; delete y.renew; } return y; });
+    for (const x of bills) if (!(Number.isFinite(x.balAt) && x.balAt > 0)) delete x.balAt;
     const billIds = new Set(bills.map((x) => x.id));
+    const pays = arr(o.pays).filter((x) => billIds.has(x.bill) && L.parseYm(x.ym) != null && L.num(x.amt) > 0 && Number.isFinite(x.t))
+      .map((x) => ({ id: x.id, ...(x.u !== undefined ? { u: x.u } : {}), bill: x.bill, ym: x.ym, amt: Math.round(L.num(x.amt) * 100) / 100, t: x.t }));
     const targets = {}; if (o.targets && typeof o.targets === "object") for (const [k, v] of Object.entries(o.targets)) if (billIds.has(k) && L.parseYm(v) != null) targets[k] = v;
     const paid = {}; if (o.paid && typeof o.paid === "object") for (const [k, v] of Object.entries(o.paid)) if (/^\d{4}-\d{2}$/.test(k) && Array.isArray(v)) paid[k] = v.filter((x) => billIds.has(x));
     const pay = { ...b.pay, ...(o.pay && typeof o.pay === "object" ? o.pay : {}) }; if (!L.PER_YEAR[pay.sched]) pay.sched = "biweekly"; if (!L.parseYmd(pay.next)) pay.next = "";
-    return { ...b, bills, cats, spend, subs, pay, targets, paid,
+    return { ...b, bills, cats, spend, subs, pays, pay, targets, paid,
       foodTarget: Number.isFinite(L.num(o.foodTarget)) ? L.num(o.foodTarget) : "", extra: Math.max(0, L.num(o.extra) || 0),
       plan: o.plan === "snowball" || o.plan === "avalanche" ? o.plan : "", pin: billIds.has(o.pin) ? o.pin : "",
       goal: L.parseYm(o.goal) != null ? o.goal : b.goal, planStart: Number.isInteger(o.planStart) ? o.planStart : null, savedAt: Number(o.savedAt) || 0,
@@ -102,7 +105,7 @@
   // debts for the payoff math: debts (APR typed or estimated from interest; average amount if it changes by month)
   // + installment plans still running (0%, balance = payments left × amount, monthly cost = their payments per month)
   const debts = () => [
-    ...S.bills.filter((b) => b.type === "debt").map((b) => ({ ...b, apr: L.aprOf(b).apr, amount: L.avgAmount(b) })),
+    ...S.bills.filter((b) => b.type === "debt").map((b) => ({ ...b, balance: L.effBalance(b, S.pays), apr: L.aprOf(b).apr, amount: L.avgAmount(b) })),
     ...S.bills.filter((b) => b.type === "plan" && L.planLeftN(b) > 0).map((b) => ({ ...b, balance: L.planLeft(b), apr: 0, amount: L.planMonthly(b), orig: (Number(b.total) || 0) * (L.num(b.amount) || 0) }))];
   const nowYm = () => L.ym(todayCT());
   const goalYm = () => L.parseYm(S.goal) ?? (2027 * 12 + 11);
@@ -204,10 +207,12 @@
     if (editId) {
       const b = S.bills.find((x) => x.id === editId); if (!b) return resetBillForm();
       for (const k of ["pattern", "patStart", "intAmt", "provider", "total", "made", "sched", "next", "day0"]) delete b[k];
+      if (type === "debt") { if (b.type === "debt" && editBal != null && Math.abs(rec.balance - editBal) < 0.005) rec.balance = b.balance; else rec.balAt = L.balTime(b, S.pays, Date.now()); }
+      else delete b.balAt;
       Object.assign(b, rec); if (type === "debt") b.orig = Math.max(L.num(b.orig) || 0, rec.balance); else if (type === "plan") b.orig = rec.total * rec.amount;
       msg("billMsg", "Saved " + name + ".");
     } else {
-      S.bills.push({ id: uid(), ...rec, orig: type === "debt" ? rec.balance : type === "plan" ? rec.total * rec.amount : "" });
+      S.bills.push({ id: uid(), ...rec, ...(type === "debt" ? { balAt: Date.now() } : {}), orig: type === "debt" ? rec.balance : type === "plan" ? rec.total * rec.amount : "" });
       msg("billMsg", "Added " + name + ".");
     }
     resetBillForm(); save(); renderAll();
@@ -224,7 +229,7 @@
       editId = id; bf.reset(); patPick(""); bf.name.value = b.name; bf.type.value = b.type;
       if (b.type === "plan") { bf.provider.value = b.provider || "Other"; bf.amount.value = b.amount; bf.total.value = b.total; bf.made.value = b.made; bf.psched.value = b.sched; bf.next.value = b.next || ""; }
       else {
-        bf.due.value = b.due; bf.balance.value = b.balance ?? ""; bf.apr.value = b.apr ?? ""; bf.intAmt.value = b.intAmt ?? "";
+        bf.due.value = b.due; editBal = b.type === "debt" ? L.effBalance(b, S.pays) : null; bf.balance.value = b.type === "debt" ? editBal ?? "" : b.balance ?? ""; bf.apr.value = b.apr ?? ""; bf.intAmt.value = b.intAmt ?? "";
         if (L.okPattern(b.pattern)) { bf.alt.checked = true; bf.pattern.value = b.pattern.join(", "); patPick(b.patStart || ""); } else bf.amount.value = b.amount;
       }
       $("billFormTitle").textContent = "Edit " + b.name; $("billCancel").hidden = false; showDebtFields(); bf.name.focus();
@@ -261,7 +266,7 @@
     $("billList").innerHTML = "<table><tr><th>Bill</th><th>Type</th><th class=num>Amount</th><th class=num>Due</th><th class=num>Balance</th><th class=num>APR</th><th></th></tr>" +
       bs.map((b) => `<tr><td>${esc(b.name)}${b.type === "plan" ? `<div class="planline">${planLine(b)}</div>` : ""}</td><td>${tag(b)}</td>
         <td class=num>${amountCell(b)}</td><td class=num>${b.type === "plan" ? (L.planDates(b)[0] ? "next " + shortD(L.planDates(b)[0]) : "–") : "day " + b.due}</td>
-        <td class=num>${b.type === "debt" ? money(L.num(b.balance)) : b.type === "plan" ? money2(L.planLeft(b)) + " <span class=muted>left</span>" : "–"}</td><td class=num>${aprCell(b)}</td>
+        <td class=num>${b.type === "debt" ? money(L.effBalance(b, S.pays)) + (L.paidSince(b, S.pays) > 0 ? `<div class="muted" style="font-size:12px">${money2(L.paidSince(b, S.pays))} checked off</div>` : "") : b.type === "plan" ? money2(L.planLeft(b)) + " <span class=muted>left</span>" : "–"}</td><td class=num>${aprCell(b)}</td>
         <td>${b.type === "plan" ? `<button type="button" class="btn small" data-planpaid="${b.id}">Mark paid</button> ` : ""}<button type="button" class="btn ghost small" data-edit="${b.id}">Edit</button> <button type="button" class="btn danger small" data-del="${b.id}">Delete</button></td></tr>`).join("") +
       `<tr><td><b>Total this month</b></td><td></td><td class=num><b>${money2(bs.reduce((t, b) => t + billIn(b, n), 0))}</b></td><td></td><td class=num><b>${ds.length ? money(ds.reduce((t, b) => t + L.num(b.balance), 0)) : ""}</b></td><td></td><td></td></tr></table>`;
   }
@@ -507,10 +512,45 @@
   }
 
   // ---------- progress ----------
+  let editBal = null;   // the balance shown when the Edit form opened
+  const declined = new Set();   // "Not now" on the offer (this visit only)
   $("checkList").addEventListener("change", (e) => {
     const id = e.target.dataset.paid; if (!id) return; const k = L.toYm(nowYm()); const set = new Set(S.paid[k] || []);
-    e.target.checked ? set.add(id) : set.delete(id); S.paid[k] = [...set]; save(); renderAll();
+    let note = "";
+    if (e.target.checked) set.add(id);
+    else {   // unchecking takes back that month's balance payment (once)
+      set.delete(id); declined.delete(id + k);
+      const gone = S.pays.filter((p) => p.bill === id && p.ym === k);
+      if (gone.length) { S.pays = S.pays.filter((p) => !gone.includes(p)); const b = S.bills.find((x) => x.id === id);
+        note = `Unchecked: ${b ? b.name : "that debt"}'s balance is back to ${money2(L.effBalance(b, S.pays))}.`; }
+    }
+    S.paid[k] = [...set]; save(); renderAll(); msg("checkMsg", note);
   });
+  $("checkList").addEventListener("click", (e) => {
+    const t = e.target, k = L.toYm(nowYm());
+    if (t.dataset.lower) {
+      const id = t.dataset.lower, b = S.bills.find((x) => x.id === id), inp = $("checkList").querySelector(`[data-lowamt="${id}"]`), amt = pos(inp ? inp.value : "");
+      if (!b || !(amt > 0)) return msg("checkMsg", "Type the amount you paid (more than 0).", true);
+      if (S.pays.some((p) => p.bill === id && p.ym === k)) return renderAll();   // already lowered this month
+      S.pays.push({ id: uid(), bill: id, ym: k, amt: Math.round(amt * 100) / 100, t: L.payTime(b, Date.now()) }); save(); renderAll();
+      msg("checkMsg", `Lowered ${b.name}'s balance by ${money2(amt)}. It's now ${money2(L.effBalance(b, S.pays))}.`);
+    } else if (t.dataset.undolow) {
+      const id = t.dataset.undolow, b = S.bills.find((x) => x.id === id); S.pays = S.pays.filter((p) => !(p.bill === id && p.ym === k)); save(); renderAll();
+      msg("checkMsg", `Undone: ${b ? b.name : "that debt"}'s balance is back to ${money2(L.effBalance(b, S.pays))}.`);
+    } else if (t.dataset.notnow) { declined.add(t.dataset.notnow + k); renderAll(); msg("checkMsg", ""); }
+  });
+  // under a checked DEBT row: the one-tap offer, or what was taken off (fixed bills: nothing new)
+  function lowerCell(b, k, checked, n) {
+    if (b.type !== "debt") return "";
+    const rec = S.pays.find((p) => p.bill === b.id && p.ym === k);
+    if (rec && !checked) return `<div class="lowered">Balance lowered by ${money2(rec.amt)} this month, but not checked off. <button type="button" class="btn ghost small" data-undolow="${b.id}">Undo</button></div>`;
+    if (!checked) return "";
+    if (rec) return `<div class="lowered">✓ Balance lowered by ${money2(rec.amt)} <span class="muted">(uncheck to undo)</span></div>`;
+    if (declined.has(b.id + k) || !(L.effBalance(b, S.pays) > 0)) return "";
+    const amt = Math.min(L.amountFor(b, n), L.effBalance(b, S.pays));
+    return `<div class="lowerAsk">Lower ${esc(b.name)}'s balance by $<input data-lowamt="${b.id}" inputmode="decimal" value="${amt.toFixed(2)}" aria-label="Amount paid on ${esc(b.name)}">?
+      <button type="button" class="btn small" data-lower="${b.id}">Lower it</button> <button type="button" class="btn ghost small" data-notnow="${b.id}">Not now</button></div>`;
+  }
   function renderProg() {
     const ds = debts(), left = ds.reduce((t, d) => t + (L.num(d.balance) || 0), 0), start = ds.reduce((t, d) => t + Math.max(L.num(d.orig) || 0, L.num(d.balance) || 0), 0), paid = start - left;
     $("progStats").innerHTML = `<div class="stat"><div class="muted">Total debt left</div><div class="big">${money(left)}</div></div><div class="stat"><div class="muted">Paid off since you started</div><div class="big green">${money(paid)}</div></div>`;
@@ -519,7 +559,7 @@
     $("hereLine").innerHTML = `<span class="yellow"><b>▶ You are here:</b></span> ${fmtYm(n)}` + (S.planStart != null ? ` · month ${n - S.planStart + 1} of your plan` : "") + ` · goal ${fmtYm(goalYm())}.`;
     const k = L.toYm(n), done = new Set(S.paid[k] || []), bs = S.bills.filter((b) => b.type !== "plan").sort((a, b) => a.due - b.due), d0 = L.fromYm(n);   // plans: Mark paid on Bills
     $("checkTitle").textContent = "Check off payments: " + d0.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-    $("checkList").innerHTML = bs.length ? "<table><tr><th>Paid</th><th>Bill</th><th class=num>Due</th><th class=num>Amount</th></tr>" + bs.map((b) => `<tr><td><input type="checkbox" data-paid="${b.id}" ${done.has(b.id) ? "checked" : ""} aria-label="Mark ${esc(b.name)} paid"></td><td>${esc(b.name)}</td><td class=num>${fmt(L.dueDate(d0.getFullYear(), d0.getMonth(), b.due))}</td><td class=num>${money2(L.amountFor(b, n))}</td></tr>`).join("") +
+    $("checkList").innerHTML = bs.length ? "<table><tr><th>Paid</th><th>Bill</th><th class=num>Due</th><th class=num>Amount</th></tr>" + bs.map((b) => `<tr><td><input type="checkbox" data-paid="${b.id}" ${done.has(b.id) ? "checked" : ""} aria-label="Mark ${esc(b.name)} paid"></td><td>${esc(b.name)}${lowerCell(b, k, done.has(b.id), n)}</td><td class=num>${fmt(L.dueDate(d0.getFullYear(), d0.getMonth(), b.due))}</td><td class=num>${money2(L.amountFor(b, n))}</td></tr>`).join("") +
       `<tr><td></td><td><b>Paid ${done.size} of ${bs.length}</b></td><td></td><td class=num><b>${money2(bs.filter((b) => done.has(b.id)).reduce((t, b) => t + L.amountFor(b, n), 0))}</b></td></tr></table>` : '<p class="empty">Add bills on the Bills tab.</p>';
     $("balBars").innerHTML = ds.length ? ds.map((d) => { const st = Math.max(L.num(d.orig) || 0, L.num(d.balance) || 0), b = L.num(d.balance) || 0;
       return `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(d.name)}</span><span class="muted">${money(b)} left of ${money(st)}</span></div><div class="bar"><i style="width:${st > 0 ? ((st - b) / st * 100).toFixed(0) : 0}%"></i></div></div>`; }).join("")

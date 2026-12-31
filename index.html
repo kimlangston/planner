@@ -47,6 +47,7 @@
   [hidden] { display:none !important; }   /* label.f is display:flex, which beat the hidden attribute */
   #syncBar[hidden] { display:none; } #syncMsg { flex-basis:100%; font-size:13px; }
   input[type=date], input[type=month], select { color-scheme: dark; }   /* light calendar icon + pickers on the dark page */
+  .lowerAsk, .lowered { margin-top:6px; font-size:0.92em; } .lowerAsk input { width:90px; display:inline-block; padding:4px 6px; } .lowered { color: var(--green, #3fb950); }
   .facts { font-weight:600; margin:0 0 12px; } .facts:empty { display:none; }
   #targetTable tr.total td { font-weight:700; border-top:2px solid var(--line, #444); }
   .ymp { display:flex; gap:6px; } .ymp select { width:auto; }
@@ -213,7 +214,7 @@
   <div class="card"><h2>Progress</h2><div class="row" id="progStats"></div>
     <div class="bar" style="margin-top:10px"><i id="progBar" style="width:0"></i></div>
     <p class="note" id="hereLine"></p></div>
-  <div class="card"><h3 id="checkTitle">Check off payments</h3><div class="scroll" id="checkList"></div></div>
+  <div class="card"><h3 id="checkTitle">Check off payments</h3><div class="scroll" id="checkList"></div><div class="msg" id="checkMsg"></div></div>
   <div class="card"><h3>Balances</h3><div id="balBars"></div>
     <p class="note">Update a balance on the Bills tab (Edit) when your statement comes.</p></div>
 </section>

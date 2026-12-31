@@ -18,7 +18,7 @@
 
   // fixed ids so the PC and the phone start with the SAME default categories (no doubles after the first sync)
   const DEFAULT_CATS = () => [["defgroceries", "Groceries"], ["deffooddelivery", "Food delivery", true], ["defgas", "Gas"], ["defshopping", "Shopping"], ["deffun01", "Fun"]].map(([id, name, food]) => ({ id, name, limit: "", food: !!food }));
-  const blank = () => ({ v: 1, savedAt: 0, bills: [], pay: { sched: "biweekly", amount: "", next: "" }, cats: DEFAULT_CATS(), spend: [], subs: [], pays: [], reads: [],
+  const blank = () => ({ v: 1, savedAt: 0, bills: [], pay: { sched: "biweekly", amount: "", next: "" }, cats: DEFAULT_CATS(), spend: [], subs: [], pays: [], reads: [], habits: [], hdone: [], plan27: [],
     foodTarget: "", extra: 0, plan: "", pin: "", goal: "2027-12", targets: {}, paid: {}, planStart: null });
   // Accept a saved copy, filling anything missing (belt and braces; the CSP already blocks scripts): only known
   // types/marks, only ids shaped like uid(), whole-number days, so nothing odd from a file ever reaches innerHTML.
@@ -53,10 +53,20 @@
     // reads = days the 2027 Planner passage was marked read; one fixed id per day ("rd" + yyyymmdd), so PC + phone never double a day
     const reads = arr(o.reads).filter((x) => L.parseYmd(x.d) && x.id === "rd" + String(x.d).replace(/-/g, ""))
       .map((x) => ({ id: x.id, ...(x.u !== undefined ? { u: x.u } : {}), d: x.d }));
+    // 2027 Planner, all typed by hand: habits (own picks), hdone = a habit marked on a day (fixed id per habit + day), plan27 = Top 3 / notes /
+    // priorities / reviews, one fixed id per day (dy), week (wk + its Monday), month (mo), quarter (qt) and year (yr)
+    const txt = (v, n) => String(v ?? "").slice(0, n), uk = (x) => (x.u !== undefined ? { u: x.u } : {});
+    const habits = arr(o.habits).filter((x) => x.id.length <= 15).slice(0, 12).map((x) => ({ id: x.id, ...uk(x), name: txt(x.name, 60).trim() || "Habit", days: x.days === "weekdays" ? "weekdays" : "daily" }));
+    const hIds = new Set(habits.map((h) => h.id));
+    const hdone = arr(o.hdone).filter((x) => hIds.has(x.h) && L.parseYmd(x.d) && x.id === "x" + String(x.d).replace(/-/g, "") + x.h).map((x) => ({ id: x.id, ...uk(x), h: x.h, d: x.d }));
+    const K27 = { day: [/^dy\d{8}$/, "top", 3, ["note"]], week: [/^wk\d{8}$/, "pri", 3, ["note"]], month: [/^mo\d{6}$/, "", 0, ["wins", "diff", "focus"]], qtr: [/^qt\d{4}q[1-4]$/, "pri", 5, []], book: [/^bkcurrent$/, "", 0, ["title", "page"]], year: [/^yr\d{4}$/, "goals", 5, ["why"]] };
+    const sl = (a, n) => Array.from({ length: n }, (_, i) => { const x = Array.isArray(a) && a[i] && typeof a[i] === "object" ? a[i] : {}; return { t: txt(x.t, 140), done: x.done === true }; });
+    const plan27 = arr(o.plan27).filter((x) => Object.hasOwn(K27, x.k) && K27[x.k][0].test(x.id)).map((x) => { const [, lk, n, tf] = K27[x.k], y = { id: x.id, ...uk(x), k: x.k };
+      if (lk) y[lk] = sl(x[lk], n); for (const f of tf) y[f] = txt(x[f], 1500); return y; });
     const targets = {}; if (o.targets && typeof o.targets === "object") for (const [k, v] of Object.entries(o.targets)) if (billIds.has(k) && L.parseYm(v) != null) targets[k] = v;
     const paid = {}; if (o.paid && typeof o.paid === "object") for (const [k, v] of Object.entries(o.paid)) if (/^\d{4}-\d{2}$/.test(k) && Array.isArray(v)) paid[k] = v.filter((x) => billIds.has(x));
     const pay = { ...b.pay, ...(o.pay && typeof o.pay === "object" ? o.pay : {}) }; if (!L.PER_YEAR[pay.sched]) pay.sched = "biweekly"; if (!L.parseYmd(pay.next)) pay.next = "";
-    return { ...b, bills, cats, spend, subs, pays, reads, pay, targets, paid,
+    return { ...b, bills, cats, spend, subs, pays, reads, habits, hdone, plan27, pay, targets, paid,
       foodTarget: Number.isFinite(L.num(o.foodTarget)) ? L.num(o.foodTarget) : "", extra: Math.max(0, L.num(o.extra) || 0),
       plan: o.plan === "snowball" || o.plan === "avalanche" ? o.plan : "", pin: billIds.has(o.pin) ? o.pin : "",
       goal: L.parseYm(o.goal) != null ? o.goal : b.goal, planStart: Number.isInteger(o.planStart) ? o.planStart : null, savedAt: Number(o.savedAt) || 0,
@@ -146,7 +156,7 @@
   // cells that only hold buttons are the actions line. CSS (<=600 px) does the rest; on the PC the tables are unchanged.
   function cardify(root) {
     for (const tbl of root.querySelectorAll("table:not(.checkT)")) {
-      const head = tbl.querySelector("tr th") ? [...tbl.querySelector("tr").children].map((th) => th.textContent.trim()) : null;
+      const head = tbl.querySelector("tr th") ? [...tbl.querySelector("tr").children].map((th) => th.textContent.replace(/[▲▼]/g, "").trim()) : null;
       tbl.classList.add("cards");
       for (const tr of tbl.querySelectorAll("tr")) {
         if (tr.querySelector("th")) { tr.classList.add("head"); continue; }
@@ -202,6 +212,7 @@
   $("billCancel").addEventListener("click", () => { resetBillForm(); msg("billMsg", ""); });
   bf.addEventListener("submit", (e) => {
     e.preventDefault();
+    let hidNote = null;   // the bill just added/saved, to say so if the Bills filter hides it
     const name = bf.name.value.trim(), type = bf.type.value;
     if (!name) return msg("billMsg", "Type a name.", true);
     let rec;
@@ -241,12 +252,13 @@
       if (type === "debt") { if (b.type === "debt" && editBal != null && Math.abs(rec.balance - editBal) < 0.005) rec.balance = b.balance; else rec.balAt = L.balTime(b, S.pays, Date.now()); }
       else delete b.balAt;
       Object.assign(b, rec); if (type === "debt") b.orig = Math.max(L.num(b.orig) || 0, rec.balance); else if (type === "plan") b.orig = rec.total * rec.amount;
-      msg("billMsg", "Saved " + name + ".");
+      msg("billMsg", "Saved " + name + "."); hidNote = b;
     } else {
-      S.bills.push({ id: uid(), ...rec, ...(type === "debt" ? { balAt: Date.now() } : {}), orig: type === "debt" ? rec.balance : type === "plan" ? rec.total * rec.amount : "" });
-      msg("billMsg", "Added " + name + ".");
+      const nb = { id: uid(), ...rec, ...(type === "debt" ? { balAt: Date.now() } : {}), orig: type === "debt" ? rec.balance : type === "plan" ? rec.total * rec.amount : "" };
+      S.bills.push(nb); msg("billMsg", "Added " + name + "."); hidNote = nb;
     }
     resetBillForm(); save(); renderAll();
+    if (hidNote && bfOn() && !passBill(hidNote)) msg("billMsg", $("billMsg").textContent.replace(/\.$/, "") + " (hidden by your filter · tap Clear filters to see it).");
   });
   $("billList").addEventListener("click", (e) => {
     const d = e.target.dataset, id = d.edit || d.del || d.planpaid; if (!id) return;
@@ -288,18 +300,85 @@
     const ds = L.planDates(b), left = L.planLeft(b);
     return `Paid ${b.made} of ${b.total} · ${money2(L.num(b.amount))} each · ${money2(left)} left` + (ds.length ? ` · next ${shortD(ds[0])} · done ${shortD(ds[ds.length - 1])}` : "");
   }
+  // ---------- Bills filter: search, type, due days, amount, sort
+  // Saved on THIS device only (a view setting, not synced: PC and phone can each have their own). The add form is never filtered.
+  const BF_KEY = "debtPlanner.billFilter", BF0 = () => ({ q: "", type: "", from: "", to: "", win: "", min: "", max: "", sort: "due", dir: 1 });
+  let BF = BF0(); try { BF = { ...BF0(), ...JSON.parse(localStorage.getItem(BF_KEY) || "{}") }; } catch {}
+  const BF_SORTS = ["name", "type", "amount", "due", "balance", "apr"];
+  if (!BF_SORTS.includes(BF.sort)) BF.sort = "due"; BF.dir = BF.dir === -1 ? -1 : 1; if (!["", "week", "14"].includes(BF.win)) BF.win = ""; if (!["", "fixed", "debt", "plan"].includes(BF.type)) BF.type = "";
+  const bfSave = () => { try { localStorage.setItem(BF_KEY, JSON.stringify(BF)); } catch {} };
+  const bfOn = () => !!(BF.q.trim() || BF.type || BF.from !== "" || BF.to !== "" || BF.win || BF.min !== "" || BF.max !== "");
+  function nextDue(b) {   // the next date this bill is due, from today (plans: their real next payment date)
+    if (b.type === "plan") return L.planDates(b)[0] || null;
+    const t = todayCT(), d = L.dueDate(t.getFullYear(), t.getMonth(), b.due);
+    return d >= t ? d : L.dueDate(t.getFullYear(), t.getMonth() + 1, b.due);
+  }
+  const billAmt = (b) => b.type === "plan" ? Math.max(0, L.num(b.amount) || 0) : L.amountFor(b, nowYm());
+  function passBill(b) {
+    const q = BF.q.trim().toLowerCase();
+    if (q && !(String(b.name || "").toLowerCase().includes(q) || String(b.provider || "").toLowerCase().includes(q))) return false;
+    if (BF.type && b.type !== BF.type) return false;
+    const nd = nextDue(b), dd = nd ? nd.getDate() : null, from = parseInt(BF.from, 10), to = parseInt(BF.to, 10);
+    if ((Number.isInteger(from) || Number.isInteger(to)) && (dd == null || (Number.isInteger(from) && dd < from) || (Number.isInteger(to) && dd > to))) return false;
+    if (BF.win) { if (!nd) return false; const t = todayCT(), end = new Date(t.getFullYear(), t.getMonth(), t.getDate() + (BF.win === "week" ? 7 : 14)); if (nd < t || nd >= end) return false; }
+    const a = billAmt(b), mn = pos(BF.min), mx = pos(BF.max);
+    if (BF.min !== "" && Number.isFinite(mn) && a < mn) return false;
+    if (BF.max !== "" && Number.isFinite(mx) && a > mx) return false;
+    return true;
+  }
+  function bfSortKey(b) {
+    switch (BF.sort) {
+      case "name": return String(b.name || "").toLowerCase();
+      case "type": return b.type;
+      case "amount": return billAmt(b);
+      case "balance": return b.type === "debt" ? L.num(L.effBalance(b, S.pays)) || 0 : b.type === "plan" ? L.planLeft(b) : -1;
+      case "apr": { const r = L.aprOf(b); return Number.isFinite(r) ? r : -1; }
+      default: { const d = nextDue(b); return d ? d.getTime() : Infinity; }
+    }
+  }
+  const bfSort = (list) => [...list].sort((a, b) => { const x = bfSortKey(a), y = bfSortKey(b); return (x < y ? -1 : x > y ? 1 : 0) * BF.dir || String(a.name).localeCompare(String(b.name)); });
+  function paintBF() {
+    const f = $("bfBar"); if (!f) return;
+    for (const [id, k] of [["bfQ", "q"], ["bfType", "type"], ["bfFrom", "from"], ["bfTo", "to"], ["bfMin", "min"], ["bfMax", "max"]]) if (document.activeElement !== $(id)) $(id).value = BF[k];
+    f.querySelectorAll("[data-win]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.win === BF.win)));
+    $("bfClear").hidden = !bfOn();
+    const sv = BF.sort + ":" + BF.dir; if (![...$("bfSort").options].some((o) => o.value === sv)) $("bfSort").add(new Option("(from the table)", sv)); $("bfSort").value = sv;
+  }
+  const bfIn = (e) => {
+    if (e.target.id === "bfSort") { const [k, d] = e.target.value.split(":"); if (BF_SORTS.includes(k)) { BF.sort = k; BF.dir = d === "-1" ? -1 : 1; bfSave(); renderBills(); } return; }
+    const map = { bfQ: "q", bfType: "type", bfFrom: "from", bfTo: "to", bfMin: "min", bfMax: "max" }, k = map[e.target.id]; if (!k) return;
+    if (BF[k] === e.target.value.slice(0, 40)) return; BF[k] = e.target.value.slice(0, 40); bfSave(); renderBills();
+  };
+  $("bfBar").addEventListener("input", bfIn); $("bfBar").addEventListener("change", bfIn);
+  $("bfBar").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.id === "bfClear") { const s = BF.sort, d = BF.dir; BF = { ...BF0(), sort: s, dir: d }; bfSave(); renderBills(); msg("billMsg", ""); return; }
+    if (b.dataset.win !== undefined) { BF.win = BF.win === b.dataset.win ? "" : b.dataset.win; bfSave(); renderBills(); }
+  });
+  $("billList").addEventListener("click", (e) => {
+    const th = e.target.closest("th[data-sort]"); if (!th) return;
+    const k = th.dataset.sort; if (!BF_SORTS.includes(k)) return;
+    if (BF.sort === k) BF.dir = -BF.dir; else { BF.sort = k; BF.dir = 1; } bfSave(); renderBills();
+  });
+  $("billList").addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("th[data-sort]")) { e.preventDefault(); e.target.click(); } });
+
   function renderBills() {
-    const bs = S.bills.filter((b) => b.type !== "plan" || isActivePlan(b)).sort((a, b) => a.due - b.due), done = S.bills.filter((b) => b.type === "plan" && !isActivePlan(b));
+    paintBF();
+    const all = S.bills.filter((b) => b.type !== "plan" || isActivePlan(b)), bs = bfSort(all.filter(passBill)), done = S.bills.filter((b) => b.type === "plan" && !isActivePlan(b));
     $("donePlans").innerHTML = done.length ? '<p class="note">Finished plans: ' + done.map((b) => `${esc(b.name)} (${esc(b.provider || "")}, ${b.total} of ${b.total}) <button type="button" class="btn danger small" data-del="${b.id}">Remove</button>`).join(" · ") + "</p>" : "";
-    if (!bs.length) { $("billList").innerHTML = '<p class="empty">No bills yet. Add your first one below.</p>'; return; }
+    const n0 = nowYm();
+    $("bfInfo").textContent = all.length ? (bfOn() ? `Showing ${bs.length} of ${all.length}` : `${all.length} bill${all.length === 1 ? "" : "s"}`) + ` · total ${money2(bs.reduce((t, b) => t + billIn(b, n0), 0))} this month` : "";
+    if (!all.length) { $("billList").innerHTML = '<p class="empty">No bills yet. Add your first one below.</p>'; return; }
+    if (!bs.length) { $("billList").innerHTML = '<p class="empty">No bills match your filter. Tap Clear filters to see them all.</p>'; return; }
     const ds = debts(), n = nowYm();
     const tag = (b) => b.type === "plan" ? `<span class="tag plan">Plan · ${esc(b.provider || "Other")}</span>` : `<span class="tag ${b.type}">${b.type === "debt" ? "Debt" : "Fixed bill"}</span>`;
-    $("billList").innerHTML = "<table><tr><th>Bill</th><th>Type</th><th class=num>Amount</th><th class=num>Due</th><th class=num>Balance</th><th class=num>APR</th><th></th></tr>" +
+    const th = (k, t, num) => `<th${num ? " class=num" : ""} data-sort="${k}" tabindex="0" role="button" aria-sort="${BF.sort === k ? (BF.dir === 1 ? "ascending" : "descending") : "none"}" title="Sort">${t}${BF.sort === k ? (BF.dir === 1 ? " ▲" : " ▼") : ""}</th>`;
+    $("billList").innerHTML = "<table><tr>" + th("name", "Bill") + th("type", "Type") + th("amount", "Amount", 1) + th("due", "Due", 1) + th("balance", "Balance", 1) + th("apr", "APR", 1) + "<th></th></tr>" +
       bs.map((b) => `<tr><td>${esc(b.name)}${b.type === "plan" ? `<div class="planline">${planLine(b)}</div>` : ""}</td><td>${tag(b)}</td>
         <td class=num>${amountCell(b)}</td><td class=num>${b.type === "plan" ? (L.planDates(b)[0] ? "next " + shortD(L.planDates(b)[0]) : "–") : "day " + b.due}</td>
         <td class=num>${b.type === "debt" ? money(L.effBalance(b, S.pays)) + (L.paidSince(b, S.pays) > 0 ? `<div class="muted" style="font-size:12px">${money2(L.paidSince(b, S.pays))} checked off</div>` : "") : b.type === "plan" ? money2(L.planLeft(b)) + " <span class=muted>left</span>" : "–"}</td><td class=num>${aprCell(b)}</td>
         <td>${b.type === "plan" ? `<button type="button" class="btn small" data-planpaid="${b.id}">Mark paid</button> ` : ""}<button type="button" class="btn ghost small" data-edit="${b.id}">Edit</button> <button type="button" class="btn danger small" data-del="${b.id}">Delete</button></td></tr>`).join("") +
-      `<tr><td><b>Total this month</b></td><td></td><td class=num><b>${money2(bs.reduce((t, b) => t + billIn(b, n), 0))}</b></td><td></td><td class=num><b>${ds.length ? money(ds.reduce((t, b) => t + L.num(b.balance), 0)) : ""}</b></td><td></td><td></td></tr></table>`;
+      `<tr><td><b>${bfOn() ? "Total shown, this month" : "Total this month"}</b></td><td></td><td class=num><b>${money2(bs.reduce((t, b) => t + billIn(b, n), 0))}</b></td><td></td><td class=num><b>${bfOn() ? "" : ds.length ? money(ds.reduce((t, b) => t + L.num(b.balance), 0)) : ""}</b></td><td></td><td></td></tr></table>`;
   }
 
   // ---------- paychecks ----------
@@ -545,10 +624,11 @@
   // ---------- progress ----------
   let editBal = null;   // the balance shown when the Edit form opened
   const declined = new Set();   // "Not now" on the offer (this visit only)
-  $("checkList").addEventListener("change", (e) => {
-    const id = e.target.dataset.paid; if (!id) return; const k = L.toYm(nowYm()); const set = new Set(S.paid[k] || []);
+  $("checkList").addEventListener("change", (e) => { const id = e.target.dataset.paid; if (id) setPaid(id, nowYm(), e.target.checked); });
+  function setPaid(id, n, on) {   // n = month index; same marks as the Bill calendar
+    if (!S.bills.some((b) => b.id === id)) return; const k = L.toYm(n); const set = new Set(S.paid[k] || []);
     let note = "";
-    if (e.target.checked) set.add(id);
+    if (on) set.add(id);
     else {   // unchecking takes back that month's balance payment (once)
       set.delete(id); declined.delete(id + k);
       const gone = S.pays.filter((p) => p.bill === id && p.ym === k);
@@ -556,7 +636,7 @@
         note = `Unchecked: ${b ? b.name : "that debt"}'s balance is back to ${money2(L.effBalance(b, S.pays))}.`; }
     }
     S.paid[k] = [...set]; save(); renderAll(); msg("checkMsg", note);
-  });
+  }
   $("checkList").addEventListener("click", (e) => {
     const t = e.target, k = L.toYm(nowYm());
     if (t.dataset.lower) {
@@ -625,6 +705,7 @@
     const b = $("p27Read"); b.disabled = early; b.setAttribute("aria-pressed", String(done));
     b.textContent = early ? "Opens Jan 1" : done ? "✓ Read today (tap to undo)" : "📖 Mark today read";
     $("p27Count").textContent = early ? "365 passages, one a day." : yr + " of 365 read this year.";
+    renderP27v();
   }
   const DPP_MONTH = (d) => d.toLocaleDateString("en-US", { month: "long" });
   $("p27Read").addEventListener("click", () => {
@@ -635,6 +716,282 @@
   });
   $("p27Theme").addEventListener("click", (e) => { const m = e.target.closest("button")?.dataset.m; if (m) p27Theme(m); });
   { let m = "dark"; try { m = localStorage.getItem(THEME) || "dark"; } catch {} p27Theme(m); }
+
+  // ---------- 2027 Planner, the rest of the tab: Today (Top 3, Due today, Habits, note), This week, Habits, Month review,
+  // Quarters, Year. All typed by hand; synced like everything else (lists habits / hdone / plan27, fixed ids per day/week/month). ----------
+  const SUB = "debtPlanner.p27sub", SUBS27 = ["today", "week", "habits", "month", "quarters", "year"];
+  const LK = { day: "top", week: "pri", qtr: "pri", year: "goals" }, NSL = { day: 3, week: 3, qtr: 5, year: 5 };
+  const slots = (n) => Array.from({ length: n }, () => ({ t: "", done: false }));
+  const FRESH27 = { day: () => ({ top: slots(3), note: "" }), week: () => ({ pri: slots(3), note: "" }), month: () => ({ wins: "", diff: "", focus: "" }),
+    qtr: () => ({ pri: slots(5) }), year: () => ({ why: "", goals: slots(5) }), book: () => ({ title: "", page: "" }) };
+  // reading, kept small: one book + a daily tick
+  const READ10 = "hbread10min", READ10_NAME = "Read 10 min";
+  function bookCard() {
+    const real = todayCT().getFullYear() >= 2027, d = L.toYmd(p27Today()), b = get27("bkcurrent", "book");
+    const set = new Set(S.hdone.filter((x) => x.h === READ10).map((x) => x.d)), done = set.has(d), st = real ? streak(set, todayCT()) : 0;
+    return `<h3>📚 Currently reading <span class="p27tag">${READ10_NAME}</span></h3>` +
+      `<div class="p27book"><input type="text" maxlength="120" data-txt="bkcurrent|book|title" value="${esc(b.title)}" placeholder="Book title" aria-label="Book title">` +
+      `<label class="p27pg">Page <input type="text" inputmode="numeric" maxlength="5" data-txt="bkcurrent|book|page" value="${esc(b.page)}" placeholder="–" aria-label="Page (optional)"></label></div>` +
+      `<div class="p27bookrow"><button type="button" class="p27btn" id="p27Book" aria-pressed="${done}" ${real ? "" : "disabled"}>${!real ? "Opens Jan 1" : done ? "✓ Read today (tap to undo)" : "📖 I read 10 min today"}</button>` +
+      `<span class="p27bst">🔥 <b>${st}</b> day${st === 1 ? "" : "s"} in a row</span></div>` +
+      `<div class="p27tm"><div class="p27tmn p27num" id="p27Tm" role="timer" aria-live="off">${tmText()}</div><div class="p27tmb">` +
+      `<button type="button" class="p27btn" data-tm="go">${TM.end ? "Pause" : TM.left < TM0 && TM.left > 0 ? "Resume" : "Start"}</button><button type="button" class="p27ghost" data-tm="reset">Reset</button></div>` +
+      `<div class="p27soon" id="p27TmMsg" role="status">${TM.msg}</div></div>`;
+  }
+  // 10-minute reading timer: counts from the clock, so it keeps going on other tabs; at 0 a soft chime
+  // (made in the page, no sound file, works offline) and "Read 10 min" is ticked for today. Not kept after a reload.
+  const TM0 = 10 * 60 * 1000, TM = { end: 0, left: TM0, msg: "" };
+  let tmTick = null;
+  const tmLeft = () => (TM.end ? Math.max(0, TM.end - Date.now()) : TM.left);
+  const tmText = () => { const s = Math.ceil(tmLeft() / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+  function chime() {
+    try { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; const c = new A(), t = c.currentTime;
+      [[659.25, 0], [880, 0.35], [1318.5, 0.7]].forEach(([f, at]) => { const o = c.createOscillator(), g = c.createGain(); o.type = "sine"; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t + at); g.gain.exponentialRampToValueAtTime(0.25, t + at + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + at + 1.2);
+        o.connect(g).connect(c.destination); o.start(t + at); o.stop(t + at + 1.3); });
+      setTimeout(() => c.close().catch(() => {}), 2500); } catch {}
+  }
+  function tmPaint() { const n = $("p27Tm"); if (n) n.textContent = tmText(); }
+  function tmLoop() {
+    clearInterval(tmTick); tmTick = setInterval(() => {
+      tmPaint(); if (!TM.end || tmLeft() > 0) return;
+      clearInterval(tmTick); TM.end = 0; TM.left = TM0; chime();
+      const d = L.toYmd(todayCT()), had = S.hdone.some((x) => x.h === READ10 && x.d === d);
+      if (!had && todayCT().getFullYear() >= 2027) { tickBook(); TM.msg = "10 minutes done! Read 10 min is ticked for today. 🔥"; }
+      else TM.msg = "10 minutes done!";
+      renderP27v();
+    }, 250);
+  }
+  function tmGo() {
+    if (TM.end) { TM.left = tmLeft(); TM.end = 0; clearInterval(tmTick); }
+    else { if (TM.left <= 0) TM.left = TM0; TM.end = Date.now() + TM.left; TM.msg = ""; tmLoop(); }
+    renderP27v();
+  }
+  function tmReset() { clearInterval(tmTick); TM.end = 0; TM.left = TM0; TM.msg = ""; renderP27v(); }
+  function tickBook() {
+    if (todayCT().getFullYear() < 2027) return;
+    if (!S.habits.some((h) => h.id === READ10)) S.habits = [...S.habits, { id: READ10, name: READ10_NAME, days: "daily" }];
+    toggleHabit(READ10, L.toYmd(todayCT()));
+  }
+  const ymdId = (d) => L.toYmd(d).replace(/-/g, "");
+  const addD = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const monday = (d) => addD(d, -((d.getDay() + 6) % 7));
+  const p27Today = () => { const n = todayCT(); return n.getFullYear() < 2027 ? new Date(2027, 0, 1) : n; };   // the day the planner shows
+  const P27Y = () => p27Today().getFullYear();
+  const get27 = (id, k) => S.plan27.find((r) => r.id === id) || { id, k, ...FRESH27[k]() };
+  function put27(id, k, fn) { const r = JSON.parse(JSON.stringify(get27(id, k))); fn(r); S.plan27 = [...S.plan27.filter((x) => x.id !== id), r]; save(); }
+  const SUGGEST = ["Read 10 min", "No Uber Eats", "Traded only on signals (or no trades)", "No new subscriptions", "Cooked at home", "Moved my body"];
+  const allHabits = () => [{ id: "read", name: "Read today's passage", days: "daily" }, ...S.habits];
+  const counts = (h, d) => h.days !== "weekdays" || (d.getDay() > 0 && d.getDay() < 6);   // weekdays = market days (Mon to Fri)
+  function doneSets() { const hs = new Set(S.hdone.map((x) => x.h + "|" + x.d)); const rs = readSet(); return (h, ymd) => h === "read" ? rs.has(ymd) : hs.has(h + "|" + ymd); }
+  function toggleHabit(h, ymd) {
+    if (ymd > L.toYmd(todayCT())) return;   // days that haven't come yet can't be marked
+    if (h === "read") { const id = "rd" + ymd.replace(/-/g, ""); S.reads = S.reads.some((x) => x.id === id) ? S.reads.filter((x) => x.id !== id) : [...S.reads, { id, d: ymd }]; }
+    else { if (!S.habits.some((x) => x.id === h)) return; const id = "x" + ymd.replace(/-/g, "") + h;
+      S.hdone = S.hdone.some((x) => x.id === id) ? S.hdone.filter((x) => x.id !== id) : [...S.hdone, { id, h, d: ymd }]; }
+    save();
+  }
+  function score(h, from, to, isDone) {   // days done / days that count, from..to (to = today at most)
+    const end = new Date(Math.min(to, todayCT())); let done = 0, n = 0;
+    for (let d = new Date(from); d <= end; d = addD(d, 1)) if (counts(h, d)) { n++; if (isDone(h.id, L.toYmd(d))) done++; }
+    return { done, n, pct: n ? Math.round(done / n * 100) : null };
+  }
+  const pctWord = (p) => p == null ? "" : p >= 80 ? "strong" : p >= 50 ? "building" : "starting";
+  // bills due on day d: regular bills by due day, buy-now-pay-later plans by their payment dates
+  function dueOn(d) {
+    const key = L.toYmd(d), out = [];
+    for (const b of S.bills) {
+      if (b.type === "plan") { if (L.planDates(b).some((x) => L.toYmd(x) === key)) out.push({ b, plan: true, amt: Math.max(0, L.num(b.amount) || 0) }); }
+      else if (L.toYmd(L.dueDate(d.getFullYear(), d.getMonth(), b.due)) === key) out.push({ b, amt: L.amountFor(b, L.ym(d)) });
+    }
+    return out;
+  }
+  const paidOn = (b, d) => (S.paid[L.toYm(L.ym(d))] || []).includes(b.id);
+  function dueRows(d, withDay) {
+    return dueOn(d).map(({ b, plan, amt }) => `<tr>${withDay ? `<td>${fmt(d)}</td>` : ""}<td>${esc(b.name)}${plan ? ' <span class="muted">(mark paid on Bills)</span>' : ""}</td><td class=num>${money2(amt)}</td>` +
+      `<td>${plan ? "" : `<label class="p27chk"><input type="checkbox" data-wpaid="${b.id}" data-ym="${L.ym(d)}" ${paidOn(b, d) ? "checked" : ""}> Paid</label>`}</td></tr>`).join("");
+  }
+  const slotHtml = (id, k, r, ph, list) => r[LK[k]].map((s, i) => `<div class="p27slot"><input type="checkbox" data-sdone="${id}|${k}|${i}" ${s.done ? "checked" : ""} aria-label="Done ${i + 1}">` +
+    `<input type="text" maxlength="140" data-stext="${id}|${k}|${i}" value="${esc(s.t)}" placeholder="${esc(ph(i))}"${list ? ` list="${list}"` : ""}></div>`).join("");
+  const area = (id, k, f, label, ph) => `<label class="p27lab">${label}<textarea rows="3" maxlength="1500" data-txt="${id}|${k}|${f}" placeholder="${esc(ph)}">${esc(get27(id, k)[f])}</textarea></label>`;
+  const qOf = (d) => Math.floor(d.getMonth() / 3) + 1;
+  const qId = (y, q) => "qt" + y + "q" + q;
+  function qList(d) {   // this quarter's priorities, offered when typing the week's 3 (a <datalist>)
+    const q = get27(qId(d.getFullYear(), qOf(d)), "qtr").pri.filter((s) => s.t.trim() && !s.done);
+    return `<datalist id="p27q">${q.map((s) => `<option value="${esc(s.t)}"></option>`).join("")}</datalist>`;
+  }
+  function habitBoxes(days, isDone) {   // one row per habit; boxes = the given days
+    const today = L.toYmd(todayCT());
+    return allHabits().map((h) => `<div class="p27hab"><div class="nm">${esc(h.name)}${h.days === "weekdays" ? ' <span class="muted">· Mon to Fri</span>' : ""}</div><div class="bx">` +
+      days.map((d) => { const k = L.toYmd(d), on = counts(h, d), fut = k > today;
+        return `<label class="p27box${fut ? " fut" : ""}${on ? "" : " off"}" title="${fmt(d)}"><span>${"SMTWTFS"[d.getDay()]}<br>${d.getDate()}</span>` +
+          `<input type="checkbox" data-hab="${h.id}|${k}" ${isDone(h.id, k) ? "checked" : ""} ${fut || !on ? "disabled" : ""} aria-label="${esc(h.name)} ${fmt(d)}"></label>`; }).join("") + "</div></div>").join("");
+  }
+
+  // "Trading today" on the Today page, from the Options Helper on this PC (via this planner's server, GET /api/helper).
+  // Shown only: kept in this variable, never in S, localStorage or the sync file. Phone = "PC only".
+  let HF = null, hfAt = 0, hfBusy = false;
+  const sgn = (n) => (n > 0 ? "+" : n < 0 ? "−" : "") + money2(Math.abs(n));
+  function tradeCard() {
+    const h = "<h3>Trading today</h3>";
+    if (!PC) return h + '<p class="p27soon">PC only: your trades, day P&amp;L and funded account show on the PC planner.</p>';
+    if (!HF) return h + '<p class="p27soon">Checking the helper…</p>';
+    if (!HF.ok) return h + '<p class="p27soon">Helper not running. Open the Options Helper to see today\'s trades here.</p>';
+    const o = HF.options || {}, y = String(P27Y());
+    const pl = o.total != null ? o.total : o.closedPl;
+    let out = h + `<div class="p27stats"><div><small>Options trades</small><b>${o.trades == null ? "–" : o.trades}</b><span>logged in the helper today</span></div>` +
+      `<div><small>Day P&amp;L</small><b class="${pl > 0 ? "p27up" : pl < 0 ? "p27dn" : ""}">${pl == null ? "–" : sgn(pl)}</b><span>${o.openPl ? "open " + sgn(o.openPl) : "closed trades"}</span></div></div>`;
+    const acc = HF.accounts;
+    if (acc && acc.length) {
+      const paidY = acc.flatMap((a) => a.payouts || []).filter((p) => p.date.startsWith(y));
+      out += '<div class="p27acc">' + acc.map((a) => {
+        if (a.err) return `<div><b>${esc(a.name)}</b> <span class="muted">${esc(a.err)}</span></div>`;
+        const bits = [a.phase === "funded" ? "Funded" : "Eval", a.status === "passed" ? "passed" : a.status === "failed" ? "failed" : "",
+          a.balance != null ? "balance " + money2(a.balance) : "", a.phase !== "funded" && a.left != null ? money2(a.left) + " to target" : "",
+          a.phase === "funded" && a.cushion != null ? "cushion " + money2(a.cushion) : "", a.pct != null ? "consistency " + Math.round(a.pct) + "%" + (a.consOk ? " ✓" : "") : "",
+          a.days != null ? a.days + " payout days" + (a.minDays != null ? " (" + a.minDays + " needed)" + (a.days >= a.minDays ? " ✓" : "") : "") : ""].filter(Boolean);
+        return `<div><b>${esc(a.name)}</b> <span class="muted">${esc(bits.join(" · "))}</span></div>`; }).join("") + "</div>" +
+        `<p class="p27soon">Payouts in ${y}: ${paidY.length ? money2(paidY.reduce((s, p) => s + p.amt, 0)) + " (" + paidY.length + ")" : "none yet"}.${HF.stale ? " Futures numbers are over a day old: open the Futures tab in the helper to refresh." : ""}</p>`;
+    } else if (acc) out += '<p class="p27soon">No futures accounts in the helper.</p>';
+    else out += '<p class="p27soon">Futures: open the Futures tab in the helper once so it can share its summary.</p>';
+    return out;
+  }
+  async function loadHF(force) {
+    if (!PC || hfBusy || (!force && HF && Date.now() - hfAt < 60000)) return;
+    hfBusy = true;
+    try { const r = await fetch("/api/helper", { signal: AbortSignal.timeout(4000) }); HF = await r.json(); } catch { HF = { ok: false }; }
+    hfAt = Date.now(); hfBusy = false;
+    const c = $("p27Trade"); if (c) c.innerHTML = tradeCard();
+  }
+  if (PC) setInterval(() => { if (p27Sub === "today" && $("p27").classList.contains("on") && !document.hidden) loadHF(true); }, 120000);
+  const VIEWS27 = {
+    today() {
+      const d = p27Today(), id = "dy" + ymdId(d), r = get27(id, "day"), isDone = doneSets(), real = todayCT().getFullYear() >= 2027;
+      const due = dueRows(d, false);
+      return `<div class="p27card"><h3>Top 3 for today</h3>${slotHtml(id, "day", r, (i) => ["Most important thing", "Second", "Third"][i])}</div>` +
+        `<div class="p27card" id="p27BookCard">${bookCard()}</div>` +
+        `<div class="p27card"><h3>Due today${real ? "" : " (Jan 1)"}</h3>${due ? `<table><tr><th>Bill</th><th class=num>Amount</th><th></th></tr>${due}</table><p class="p27soon">Same check-offs as the Debt-free date tab: checking here checks there too.</p>` : '<p class="p27soon">Nothing due. 🎉</p>'}</div>` +
+        `<div class="p27card"><h3>Today's habits</h3>${habitBoxes([d], isDone)}${S.habits.length ? "" : '<p class="p27soon">Pick your habits on the Habits page.</p>'}</div>` +
+        `<div class="p27card" id="p27Trade">${tradeCard()}</div>` +
+        `<div class="p27card">${area(id, "day", "note", "<h3>Note for today</h3>", "Anything on your mind")}</div>`;
+    },
+    week() {
+      const d = p27Today(), m0 = monday(d), days = [0, 1, 2, 3, 4, 5, 6].map((i) => addD(m0, i)), id = "wk" + ymdId(m0), r = get27(id, "week"), isDone = doneSets();
+      const items = days.flatMap((x) => dueOn(x).map((o) => ({ ...o, d: x }))), total = items.reduce((t, o) => t + o.amt, 0);
+      const pd = L.payDates(S.pay, addD(m0, 7)).filter((x) => x >= m0), pay = L.num(S.pay.amount) || 0;
+      const rows = days.map((x) => dueRows(x, true)).join("");
+      return `<div class="p27card"><h3>Week of ${fmt(m0)} to ${fmt(days[6])}</h3><div class="p27stats">` +
+        `<div><small>Bills due</small><b>${money2(total)}</b><span>${items.length} bill${items.length === 1 ? "" : "s"}</span></div>` +
+        `<div><small>Payday</small><b>${pd.length ? pd.map(fmt).join(", ") : "none this week"}</b><span>${pd.length && pay ? money2(pay * pd.length) : ""}</span></div>` +
+        (pd.length && pay ? `<div><small>Left after bills</small><b>${money2(pay * pd.length - total)}</b><span>pay minus bills due</span></div>` : "") + `</div></div>` +
+        `<div class="p27card"><h3>This week's 3 priorities</h3>${slotHtml(id, "week", r, (i) => i ? "Priority " + (i + 1) : "Tap to pick from this quarter, or type", "p27q")}${qList(d)}` +
+        `<p class="p27soon">Suggestions come from this quarter's list on the Quarters page.</p></div>` +
+        `<div class="p27card"><h3>Habits this week</h3>${habitBoxes(days, isDone)}</div>` +
+        `<div class="p27card"><h3>Bills due this week</h3>${rows ? `<table><tr><th>Day</th><th>Bill</th><th class=num>Amount</th><th></th></tr>${rows}</table>` : '<p class="p27soon">Nothing due this week.</p>'}</div>` +
+        `<div class="p27card">${area(id, "week", "note", "<h3>Note for the week</h3>", "Plans, wins, reminders")}</div>`;
+    },
+    habits() {
+      const d = p27Today(), y = d.getFullYear(), m = d.getMonth(), first = new Date(y, m, 1), last = new Date(y, m + 1, 0), isDone = doneSets();
+      const pad = (first.getDay() + 6) % 7;
+      const grid = (h) => { const out = []; for (let i = 0; i < pad; i++) out.push('<span class="p27box blank"></span>');
+        const today = L.toYmd(todayCT());
+        for (let x = new Date(first); x <= last; x = addD(x, 1)) { const k = L.toYmd(x), on = counts(h, x), fut = k > today;
+          out.push(`<label class="p27box${fut ? " fut" : ""}${on ? "" : " off"}" title="${fmt(x)}"><span>${x.getDate()}</span><input type="checkbox" data-hab="${h.id}|${k}" ${isDone(h.id, k) ? "checked" : ""} ${fut || !on ? "disabled" : ""} aria-label="${esc(h.name)} ${fmt(x)}"></label>`); }
+        return out.join(""); };
+      const have = new Set(S.habits.map((h) => h.name.toLowerCase()));
+      return `<div class="p27card"><h3>Habit tracker · ${first.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</h3><p class="p27soon">Tap a box to mark a day. Days that haven't come yet are faded.</p>` +
+        allHabits().map((h) => { const s = score(h, first, last, isDone);
+          return `<div class="p27mon"><div class="nm">${esc(h.name)} <span class="muted">${s.n ? `${s.done} / ${s.n} · ${s.pct}% ${pctWord(s.pct)}` : ""}</span></div><div class="wk"><i>M</i><i>T</i><i>W</i><i>T</i><i>F</i><i>S</i><i>S</i></div><div class="cal">${grid(h)}</div></div>`; }).join("") + "</div>" +
+        `<div class="p27card"><h3>Your habits</h3><p class="p27soon">You pick these. "Read today's passage" is always on and follows the Today button.</p>` +
+        (S.habits.length ? S.habits.map((h) => `<div class="p27hrow"><input type="text" maxlength="60" data-hname="${h.id}" value="${esc(h.name)}" aria-label="Habit name">` +
+          `<select data-hdays="${h.id}" aria-label="Which days"><option value="daily"${h.days === "daily" ? " selected" : ""}>Every day</option><option value="weekdays"${h.days === "weekdays" ? " selected" : ""}>Mon to Fri</option></select>` +
+          `<button type="button" class="p27ghost" data-hdel="${h.id}">Remove</button></div>`).join("") : '<p class="p27soon">No habits yet. Tap an idea below or type your own.</p>') +
+        `<form id="p27HAdd" class="p27hrow"><input type="text" name="h" maxlength="60" placeholder="New habit" aria-label="New habit"><select name="days" aria-label="Which days"><option value="daily">Every day</option><option value="weekdays">Mon to Fri</option></select><button type="submit" class="p27btn small">+ Add</button></form>` +
+        `<div class="p27ideas">${SUGGEST.filter((s) => !have.has(s.toLowerCase())).map((s) => `<button type="button" class="p27ghost" data-hsug="${esc(s)}">+ ${esc(s)}</button>`).join("")}</div><div class="p27soon" id="p27HMsg" role="status"></div></div>`;
+    },
+    month() {
+      const t = p27Today(), n = p27Mon == null ? L.ym(t) : p27Mon, d0 = L.fromYm(n), y = d0.getFullYear(), m = d0.getMonth(), last = new Date(y, m + 1, 0), k = L.toYm(n), isDone = doneSets();
+      const id = "mo" + k.replace("-", ""), fc = foodCat(), food = fc ? spentIn(fc.id, k) : 0, foodPrev = fc ? spentIn(fc.id, L.toYm(n - 1)) : 0;
+      const debt = S.pays.filter((p) => p.ym === k).reduce((s, p) => s + p.amt, 0);
+      const bs = S.bills.filter((b) => b.type !== "plan"), paid = (S.paid[k] || []).length;
+      const rs = readSet(); let read = 0, best = 0, run = 0;
+      for (let x = new Date(y, m, 1); x <= last; x = addD(x, 1)) { if (rs.has(L.toYmd(x))) { read++; run++; best = Math.max(best, run); } else run = 0; }
+      const cut = S.subs.filter((s) => s.mark === "cancel").length;
+      const hab = allHabits().map((h) => { const s = score(h, new Date(y, m, 1), last, isDone); return `<tr><td>${esc(h.name)}</td><td class=num>${s.n ? s.done + " / " + s.n : "–"}</td><td class=num>${s.pct == null ? "–" : s.pct + "% " + pctWord(s.pct)}</td></tr>`; }).join("");
+      const first = L.ym(new Date(2027, 0, 1));
+      return `<div class="p27card"><div class="p27mnav"><button type="button" class="p27ghost" data-mo="${n - 1}" ${n <= first ? "disabled" : ""} aria-label="Previous month">◀</button><h3>Month review · ${d0.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</h3><button type="button" class="p27ghost" data-mo="${n + 1}" ${n >= L.ym(t) ? "disabled" : ""} aria-label="Next month">▶</button></div>` +
+        `<div class="p27stats"><div><small>Debt paid</small><b>${money2(debt)}</b><span>from balance updates you checked off</span></div>` +
+        `<div><small>Bills checked off</small><b>${paid} of ${bs.length}</b><span>Debt-free date tab</span></div>` +
+        `<div><small>${fc ? esc(fc.name) : "Food delivery"}</small><b>${money2(food)}</b><span>last month: ${money2(foodPrev)}</span></div>` +
+        `<div><small>Subscriptions</small><b>${money2(subTotal())}/mo</b><span>${cut} marked Cancel</span></div>` +
+        `<div><small>Passages read</small><b>${read} of ${last.getDate()}</b><span>longest streak: ${best} day${best === 1 ? "" : "s"}</span></div></div></div>` +
+        `<div class="p27card"><h3>Habits this month</h3><table><tr><th>Habit</th><th class=num>Days</th><th class=num>Score</th></tr>${hab}</table></div>` +
+        `<div class="p27card">${area(id, "month", "wins", "<h3>Wins</h3>", "What went well")}${area(id, "month", "diff", "<h3>What I'll do differently</h3>", "One change for next month")}${area(id, "month", "focus", "<h3>Next month's focus</h3>", "The one thing")}</div>`;
+    },
+    quarters() {
+      const t = p27Today(), y = t.getFullYear(), cur = qOf(t), M = ["Jan to Mar", "Apr to Jun", "Jul to Sep", "Oct to Dec"];
+      return [1, 2, 3, 4].map((q) => { const id = qId(y, q), r = get27(id, "qtr"), used = r.pri.filter((s) => s.t.trim()), dn = used.filter((s) => s.done).length;
+        return `<div class="p27card${q === cur ? " now" : ""}"><h3>Q${q} · ${M[q - 1]}${q === cur ? ' <span class="p27tag">now</span>' : ""}</h3>${slotHtml(id, "qtr", r, (i) => i ? "Priority " + (i + 1) : "Biggest goal for Q" + q)}<p class="p27soon">${used.length ? dn + " of " + used.length + " done" : "Up to 5 priorities."}</p></div>`; }).join("") +
+        `<p class="p27soon">Each week's 3 priorities can come from the quarter you're in.</p>`;
+    },
+    year() {
+      const y = P27Y(), id = "yr" + y, r = get27(id, "year"), isDone = doneSets(), fc = foodCat(), rs = readSet(), now = L.ym(todayCT());
+      const debts = S.bills.filter((b) => b.type === "debt"), left = debts.reduce((s, b) => s + (L.num(L.effBalance(b, S.pays)) || 0), 0);
+      const readY = [...rs].filter((x) => x.startsWith(y + "-")).length;
+      const rows = Array.from({ length: 12 }, (_, m) => { const n = L.ym(new Date(y, m, 1)), k = L.toYm(n), last = new Date(y, m + 1, 0);
+        if (n > now) return `<tr><td>${MON[m]}</td><td class=num>–</td><td class=num>–</td><td class=num>–</td><td class=num>–</td></tr>`;
+        const sc = allHabits().map((h) => score(h, new Date(y, m, 1), last, isDone)).filter((s) => s.n), hp = sc.length ? Math.round(sc.reduce((a, s) => a + s.pct, 0) / sc.length) : null;
+        let rd = 0; for (let x = new Date(y, m, 1); x <= last; x = addD(x, 1)) if (rs.has(L.toYmd(x))) rd++;
+        return `<tr><td>${MON[m]}</td><td class=num>${money2(S.pays.filter((p) => p.ym === k).reduce((s, p) => s + p.amt, 0))}</td><td class=num>${fc ? money2(spentIn(fc.id, k)) : "–"}</td><td class=num>${hp == null ? "–" : hp + "%"}</td><td class=num>${rd}</td></tr>`; }).join("");
+      return `<div class="p27card"><h3>${y} · Debt-free year</h3>${area(id, "year", "why", "<b>My why</b>", "Why being debt-free matters to you")}</div>` +
+        `<div class="p27card"><div class="p27stats"><div><small>Debt left</small><b>${money2(left)}</b><span>${debts.length} debt${debts.length === 1 ? "" : "s"} · Bills tab</span></div>` +
+        `<div><small>Passages read</small><b>${readY} of 365</b><span>this year</span></div></div><p class="p27soon">Your debt-free date is on the Debt-free date tab. It updates when you check off payments.</p></div>` +
+        `<div class="p27card"><h3>Goals for ${y}</h3>${slotHtml(id, "year", r, (i) => i ? "Goal " + (i + 1) : "Debt-free by December")}</div>` +
+        `<div class="p27card"><h3>Month by month</h3><table><tr><th>Month</th><th class=num>Debt paid</th><th class=num>${fc ? esc(fc.name) : "Food delivery"}</th><th class=num>Habits</th><th class=num>Read</th></tr>${rows}</table></div>`;
+    },
+  };
+  let p27Sub = "today", p27Mon = null;
+  try { const v = localStorage.getItem(SUB); if (SUBS27.includes(v)) p27Sub = v; } catch {}
+  function renderP27v() {
+    const v = $("p27v"), a = document.activeElement;
+    if (v.contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type === "text") || a.tagName === "SELECT")) return;   // don't wipe what is being typed
+    document.querySelectorAll("#p27Sub button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.s === p27Sub)));
+    $("p27Hero").hidden = p27Sub !== "today";
+    v.innerHTML = VIEWS27[p27Sub]();
+    if (p27Sub === "today") loadHF(false);
+  }
+  $("p27Sub").addEventListener("click", (e) => { const s = e.target.closest("button")?.dataset.s; if (!SUBS27.includes(s)) return; p27Sub = s; try { localStorage.setItem(SUB, s); } catch {} renderP27v(); });
+  const parts = (v) => v.split("|");
+  $("p27v").addEventListener("change", (e) => {
+    const x = e.target, ds = x.dataset;
+    if (ds.sdone || ds.stext) { const [id, k, i] = parts(ds.sdone || ds.stext); if (!LK[k]) return;
+      put27(id, k, (r) => { const s = r[LK[k]][+i]; if (!s) return; if (ds.sdone) s.done = x.checked; else s.t = x.value.slice(0, 140); }); if (ds.stext) return; }
+    else if (ds.txt) { const [id, k, f] = parts(ds.txt); put27(id, k, (r) => { if (f in r) r[f] = x.value.slice(0, 1500); }); return; }
+    else if (ds.hab) { const [h, d] = parts(ds.hab); toggleHabit(h, d); renderP27(); return; }
+    else if (ds.wpaid) { setPaid(ds.wpaid, +ds.ym, x.checked); return; }
+    else if (ds.hname) { const v = x.value.trim().slice(0, 60); if (!v) { x.value = (S.habits.find((h) => h.id === ds.hname) || {}).name || ""; return; }
+      S.habits = S.habits.map((h) => (h.id === ds.hname ? { ...h, name: v } : h)); save(); return; }
+    else if (ds.hdays) { S.habits = S.habits.map((h) => (h.id === ds.hdays ? { ...h, days: x.value === "weekdays" ? "weekdays" : "daily" } : h)); save(); }
+    else return;
+    x.blur(); renderP27v();
+  });
+  function addHabit(name, days) {
+    name = String(name || "").trim().slice(0, 60); if (!name) return "Type a habit first.";
+    if (S.habits.some((h) => h.name.toLowerCase() === name.toLowerCase())) return name + " is already on your list.";
+    if (S.habits.length >= 12) return "12 habits is the most. Remove one first.";
+    S.habits = [...S.habits, { id: name.toLowerCase() === READ10_NAME.toLowerCase() ? READ10 : "h" + uid(), name, days: days === "weekdays" ? "weekdays" : "daily" }]; save(); return "Added " + name + ".";
+  }
+  $("p27v").addEventListener("submit", (e) => { if (e.target.id !== "p27HAdd") return; e.preventDefault(); const f = e.target, t = addHabit(f.h.value, f.days.value); f.h.blur(); renderP27v(); msg("p27HMsg", t); });
+  $("p27v").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.hsug) { const t = addHabit(b.dataset.hsug, /signals/i.test(b.dataset.hsug) ? "weekdays" : "daily"); renderP27v(); msg("p27HMsg", t); }
+    else if (b.dataset.hdel) { const h = S.habits.find((x) => x.id === b.dataset.hdel); if (!h) return;
+      twoClick(b, () => { S.habits = S.habits.filter((x) => x.id !== h.id); S.hdone = S.hdone.filter((x) => x.h !== h.id); save(); renderP27v(); msg("p27HMsg", "Removed " + h.name + " and its check marks."); }); }
+    else if (b.dataset.mo) { p27Mon = +b.dataset.mo; renderP27v(); }
+    else if (b.id === "p27Book") { tickBook(); renderP27v(); }
+    else if (b.dataset.tm === "go") tmGo();
+    else if (b.dataset.tm === "reset") tmReset();
+  });
 
   function renderAll() { renderBills(); renderPay(); renderCal(); renderSpend(); renderSubs(); renderFirst(); renderDate(); renderProg(); renderP27(); }
   // ---------- phone: Sync (1 = open the sync file from OneDrive, 2 = save it back) ----------
@@ -663,5 +1020,7 @@
   }
 
   patPick(""); showDebtFields(); subFields(); renderAll();
+  // the helper's "2027 Planner" button opens 127.0.0.1:8791/#p27: start on that tab (only names of real tabs count)
+  { const h = location.hash.slice(1); if ([...document.querySelectorAll("#tabs button")].some((b) => b.dataset.t === h)) showTab(h); }
   if (PC) checkBackup(); else say(hasData(S) ? "Saved on this phone. Tap Sync to share with your PC." : "Nothing saved yet. Your numbers stay on this phone; Sync shares them with your PC.");
 })();

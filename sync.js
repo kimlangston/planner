@@ -1,7 +1,7 @@
 // Debt planner sync: PC + phone, newer wins per row/setting, merge when both changed.
 // No network, no logins: this only stamps and merges two saved copies. Works in the page (window.DPS) and in Node.
 (function (root, f) { if (typeof module === "object" && module.exports) module.exports = f(); else root.DPS = f(); })(this, function () {
-  const LISTS = ["bills", "cats", "spend", "subs", "pays", "reads"];   // pays = debt payments checked off (records, one id each)
+  const LISTS = ["bills", "cats", "spend", "subs", "pays", "reads", "habits", "hdone", "plan27"];   // pays = debt payments checked off (records, one id each)
   const FIELDS = ["pay", "goal", "extra", "plan", "pin", "foodTarget", "planStart"];
   const KEEP_GONE_MS = 400 * 864e5;   // remember deletes ~13 months so an old phone copy can't bring a row back
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);

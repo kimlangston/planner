@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Debt Planner</title>
+<title>Vibez HQ</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Debt Planner">
+<meta name="apple-mobile-web-app-title" content="Vibez HQ">
 <meta name="theme-color" content="#0f1115">
 <style>
   :root { --bg:#0b0e14; --card:#151a23; --line:#262d3a; --text:#f2f4f8; --muted:#9aa4b2;
@@ -340,6 +340,52 @@
   .htrade { display:flex; flex-direction:column; } .hweek { margin-top:auto; padding-top:10px; border-top:1px solid var(--line); }
   #hCal h3, #hDebts h3, #hSpend h3, .hweek h3 { font-size:12px; letter-spacing:1.5px; text-transform:uppercase; color:var(--blue); margin:0 0 6px; font-weight:800; }
   @media (max-width:760px) { #hTradeIn { display:none; } .hweek { border-top:0; padding-top:0; } }
+  /* Full width: on the PC every 2027 page is a card grid across the whole width
+     (was one 620px column). Style only: same cards, same order; #p27v carries data-v = the page shown. Phone unchanged. */
+  @media (min-width:761px) {
+    .p27wrap { max-width:none; }
+    #p27Hero:not([hidden]) { display:grid; grid-template-columns:minmax(260px,320px) minmax(0,1fr); gap:14px; margin-bottom:14px; }
+    #p27Hero .p27top { flex-direction:column; align-items:flex-start; justify-content:center; gap:18px; padding:18px 22px; border-radius:20px; border:2px solid var(--pl); background:var(--pc); }
+    #p27Hero .p27quote { margin:0; }
+    #p27v { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; align-items:stretch; }
+    #p27v > .p27card { margin:0; min-width:0; }
+    #p27v > p, #p27v[data-v=week] > .p27card:first-child, #p27v[data-v=week] > .p27card:last-child, #p27v[data-v=month] > .p27card:first-child,
+    #p27v[data-v=year] > .p27card:last-child { grid-column:1 / -1; }
+    #p27v > p { margin:0; }
+    #p27v[data-v=habits] > .p27card:first-child, #p27v[data-v=month] > .p27card:last-child { grid-column:span 2; }
+    #p27v[data-v=habits] > .p27card:first-child { display:grid; grid-template-columns:repeat(auto-fill,minmax(350px,1fr)); column-gap:24px; align-content:start; }
+    #p27v[data-v=habits] > .p27card:first-child > :not(.p27mon) { grid-column:1 / -1; }
+    #p27v[data-v=month] > .p27card:last-child { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 14px; }
+    #p27v[data-v=month] > .p27card:last-child textarea { min-height:120px; }
+    #p27v[data-v=quarters] { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    #p27.on { margin:-18px -24px -24px; padding:18px 24px 24px; min-height:100vh; box-sizing:border-box; }
+    #p27v .p27hab .bx { gap:4px; } #p27v .p27hab .p27box { width:40px; }
+    #p27v[data-v=today] .p27hab { display:flex; align-items:center; justify-content:space-between; gap:10px; } #p27v[data-v=today] .p27hab .nm { margin:0; }
+  }
+  /* Fill the screen height on the PC: the page column stretches to the bottom, card rows share the free height, notes grow */
+  @media (min-width:761px) {
+    #p27.on .p27wrap { display:flex; flex-direction:column; min-height:calc(100vh - 42px); }
+    #p27v { flex:1 1 auto; }
+    #p27v[data-v=today], #p27v[data-v=quarters] { grid-template-rows:1fr 1fr; } #p27v[data-v=quarters] { grid-template-rows:1fr auto; }
+    #p27v[data-v=week] { grid-template-rows:auto 1fr auto; } #p27v[data-v=month], #p27v[data-v=year], #p27v[data-v=habits] { grid-template-rows:auto 1fr; }
+    #p27v[data-v=habits] { grid-template-rows:1fr; }
+    #p27v .p27card:has(> .p27lab) { display:flex; flex-direction:column; }
+    #p27v .p27card > .p27lab { flex:1 1 auto; display:flex; flex-direction:column; margin-bottom:0; } #p27v .p27card > .p27lab textarea { flex:1 1 auto; min-height:120px; }
+    #p27v[data-v=month] > .p27card:last-child > .p27lab { margin-bottom:0; }
+    #p27v .p27card { overflow:auto; }
+    .p27next { margin:14px 0 6px; font-size:14px; }
+    #p27v[data-v=year] > .p27card:last-child { display:flex; flex-direction:column; } #p27v[data-v=year] > .p27card:last-child table { flex:1 1 auto; }
+  }
+  @media (min-width:761px) and (max-width:1500px) { #p27v[data-v=quarters] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    #p27v[data-v=week] { grid-template-columns:repeat(2,minmax(0,1fr)); } #p27v[data-v=week] > .p27card:nth-child(4) { grid-column:1 / -1; }
+    #p27v[data-v=today] > .p27card:nth-child(3) { grid-column:1 / -1; } #p27v[data-v=today] { grid-template-rows:none; } }
+  /* big screens: Today is exactly one screen; a long Due list scrolls inside its card */
+  @media (min-width:1501px) and (min-height:900px) { #p27.on .p27wrap:has(#p27v[data-v=today]) { height:calc(100vh - 42px); } #p27v[data-v=today] { min-height:0; } #p27v[data-v=today] > .p27card { min-height:0; } }
+  @media (min-width:761px) and (max-width:1150px) {
+    #p27v { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    #p27v[data-v=month] > .p27card:last-child { grid-column:1 / -1; }
+    #p27Hero:not([hidden]) { grid-template-columns:1fr; } #p27Hero .p27top { flex-direction:row; align-items:center; justify-content:space-between; }
+  }
   .tag.once { color:var(--gold); border-color:var(--gold); } .tag.part { color:var(--pv); border-color:var(--pv); font-variant-numeric:tabular-nums; }
   .partsBox { grid-column:1 / -1; display:grid; gap:6px; } .partsBox[hidden] { display:none; }
   .prow { display:grid; grid-template-columns:auto minmax(0,1fr) auto 64px; gap:6px; align-items:center; font-size:13px; } .prow[hidden] { display:none; }
@@ -352,7 +398,7 @@
 </head>
 <body>
 <header>
-  <h1><span class="appname">Debt Planner</span><span class="applogo" aria-hidden="true">DEBT FREE '27</span></h1>
+  <h1><span class="appname">Vibez HQ</span><span class="applogo" aria-hidden="true">VIBEZ HQ</span></h1>
   <span id="backup">Checking the backup on this PC…</span>
   <div id="p27Theme" class="p27tg" role="group" aria-label="Look (whole app)"><button type="button" data-m="dark" aria-pressed="true">🌙 Dark</button><button type="button" data-m="light" aria-pressed="false">☀️ Light</button></div>
 </header>

@@ -1,4 +1,4 @@
-// Debt Planner page. Your numbers live in this browser (localStorage); on the PC also in a backup file (via server.mjs); the phone app syncs by file.
+// Vibez HQ page. Your numbers live in this browser (localStorage); on the PC also in a backup file (via server.mjs); the phone app syncs by file.
 // Newer copy wins on open. Nothing is loaded from or sent to the web.
 (function () {
   "use strict";
@@ -105,7 +105,7 @@
       else if (r.status === 409 && j.saved) { keep(j.saved); renderAll(); say("A newer copy was on this PC, so it's shown now."); }
       else say("Backup not saved (" + (j.error || r.status) + "). Your numbers are still in this browser.", true);
       syncWarn(j);
-    } catch { say("Backup not saved (open it with the Debt Planner icon). Your numbers are still in this browser.", true); }
+    } catch { say("Backup not saved (open it with the Vibez HQ icon). Your numbers are still in this browser.", true); }
   }
   async function checkBackup() {
     try {
@@ -115,7 +115,7 @@
       else if (b) say("Backed up on this PC " + ctTime(b.savedAt) + ".");
       else say("Nothing saved yet. Your numbers save here and on this PC as you type.");
       syncWarn(j);
-    } catch { say("Backup not checked (open it with the Debt Planner icon). Your numbers are still in this browser.", true); }
+    } catch { say("Backup not checked (open it with the Vibez HQ icon). Your numbers are still in this browser.", true); }
   }
 
   // ---------- helpers ----------
@@ -1021,7 +1021,8 @@
       const due = dueRows(d, false);
       return `<div class="p27card"><h3>Top 3 for today</h3>${slotHtml(id, "day", r, (i) => ["Most important thing", "Second", "Third"][i])}</div>` +
         `<div class="p27card" id="p27BookCard">${bookCard()}</div>` +
-        `<div class="p27card"><h3>Due today${real ? "" : " (Jan 1)"}</h3>${due ? `<table><tr><th>Bill</th><th class=num>Amount</th><th></th></tr>${due}</table><p class="p27soon">Same check-offs as the Debt-free date tab: checking here checks there too.</p>` : '<p class="p27soon">Nothing due. 🎉</p>'}</div>` +
+        `<div class="p27card"><h3>Due today${real ? "" : " (Jan 1)"}</h3>${due ? `<table><tr><th>Bill</th><th class=num>Amount</th><th></th></tr>${due}</table><p class="p27soon">Same check-offs as the Debt-free date tab: checking here checks there too.</p>` : (() => { const next = [1, 2, 3, 4, 5, 6, 7].map((i) => dueRows(addD(d, i), true)).join("");   // nothing today: the next 7 days fill the card
+          return '<p class="p27soon">Nothing due today. 🎉</p>' + (next ? `<h3 class="p27next">Next 7 days</h3><table><tr><th>Day</th><th>Bill</th><th class=num>Amount</th><th></th></tr>${next}</table>` : '<p class="p27soon">Nothing in the next 7 days either.</p>'); })()}</div>` +
         `<div class="p27card"><h3>Today's habits</h3>${habitBoxes([d], isDone)}${S.habits.length ? "" : '<p class="p27soon">Pick your habits on the Habits page.</p>'}</div>` +
         `<div class="p27card" id="p27Trade">${tradeCard()}</div>` +
         `<div class="p27card">${area(id, "day", "note", "<h3>Note for today</h3>", "Anything on your mind")}</div>`;
@@ -1108,6 +1109,7 @@
     if (v.contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type === "text") || a.tagName === "SELECT")) return;   // don't wipe what is being typed
     document.querySelectorAll("#p27Sub button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.s === p27Sub)));
     $("p27Hero").hidden = p27Sub !== "today";
+    v.dataset.v = p27Sub;   // the PC grid layout per page (style only)
     v.innerHTML = VIEWS27[p27Sub]();
     if (p27Sub === "today") loadHF(false);
   }

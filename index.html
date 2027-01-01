@@ -224,7 +224,7 @@
   nav#tabs button[data-t]::before { width:22px; text-align:center; font-size:17px; flex:none; }
   nav#tabs button[data-t=home]::before { content:"🏠"; } nav#tabs button[data-t=bills]::before { content:"🧾"; } nav#tabs button[data-t=pay]::before { content:"💵"; }
   nav#tabs button[data-t=cal]::before { content:"📅"; } nav#tabs button[data-t=spend]::before { content:"🛍️"; } nav#tabs button[data-t=subs]::before { content:"🔁"; }
-  nav#tabs button[data-t=first]::before { content:"🎯"; } nav#tabs button[data-t=date]::before { content:"🏁"; } nav#tabs button[data-t=prog]::before { content:"📈"; } nav#tabs button[data-t=p27]::before { content:"📖"; }
+  nav#tabs button[data-t=first]::before { content:"🎯"; } nav#tabs button[data-t=date]::before { content:"🏁"; } nav#tabs button[data-t=prog]::before { content:"📈"; } nav#tabs button[data-t=payouts]::before { content:"💸"; } nav#tabs button[data-t=p27]::before { content:"📖"; }
   #tabMore::before { content:"☰"; font-size:19px; }
   @media (min-width:761px) {
     body { padding-left:232px; }
@@ -380,6 +380,60 @@
     .p27next { margin:14px 0 6px; font-size:14px; }
     #p27v[data-v=year] > .p27card:last-child { display:flex; flex-direction:column; } #p27v[data-v=year] > .p27card:last-child table { flex:1 1 auto; }
   }
+  /* Payouts tab */
+  #poForm { display:grid; gap:10px; } #poForm .f { display:flex; flex-direction:column; gap:4px; } #poForm .f.chk { flex-direction:row; align-items:center; gap:8px; }
+  #poSplit { border:1px solid var(--line); border-radius:10px; padding:8px 10px; } #poSplit[open] { display:grid; gap:10px; } #poSplit summary { cursor:pointer; font-weight:700; }
+  #poList td.po-d, #poList td.po-n { white-space:nowrap; } .potag { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-left:4px; }
+  #poStats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px 14px; } #poStats .stat { min-width:0; } #poStats .big { font-size:22px; }
+  #poList td:last-child { white-space:nowrap; text-align:right; width:1%; } #poList td:last-child .btn { display:block; width:100%; margin:3px 0; } #poList .potag { display:inline-block; margin:2px 0 0; }
+  /* Varsity pass: outlined page title, uppercase card titles,
+     lavender hero card, yellow primary buttons, dashed stat badges. Shared by Payouts + Guides. */
+  :is(#payouts, #guides) :is(h2, h3, h4):not(.vkeep) { font-family:inherit; font-size:12px; letter-spacing:1.5px; text-transform:uppercase; color:var(--blue); font-weight:800; margin:0 0 8px; }
+  .vhero { border-radius:18px; border:2px solid var(--blue); background:linear-gradient(160deg,#2b2140,#3d2d66); }
+  body.light .vhero { background:linear-gradient(160deg,#ffffff,#ece4ff); }
+  .vhead small { display:block; font-size:12px; font-weight:800; letter-spacing:2px; text-transform:uppercase; color:var(--blue); margin-bottom:2px; }
+  .vdn { display:inline-block; font-family:"Rockwell Extra Bold","Bahnschrift","Arial Black",Impact,sans-serif; font-weight:900; font-size:48px; line-height:1; color:var(--pv); -webkit-text-stroke:2px #fff; text-shadow:4px 4px 0 #6b4fd8; letter-spacing:1px; }
+  body.light .vdn { -webkit-text-stroke:2px #1a1426; text-shadow:4px 4px 0 #4a2fb0; }
+  .vsub { color:var(--muted); margin:8px 0 12px; font-size:14px; }
+  .vbadge { background:var(--pv); color:#120f1a !important; border-radius:14px; border:3px solid #fff; outline:2px dashed #120f1a; outline-offset:-8px; padding:12px 16px !important; }
+  .vbadge .muted, .vbadge .big { color:#120f1a !important; }
+  body.light .vbadge { background:#1a1426; color:#fff !important; border-color:var(--pv); outline-color:var(--pv); } body.light .vbadge .muted, body.light .vbadge .big { color:#fff !important; }
+  .vdash { border:2px dashed color-mix(in srgb, var(--blue) 55%, transparent); border-radius:14px; padding:10px 14px !important; }
+  :is(#payouts, #guides) .btn:not(.ghost):not(.danger) { background:var(--gold); color:#120f1a; border:0; text-transform:uppercase; letter-spacing:1px; font-weight:800; border-radius:12px; }
+  :is(#payouts, #guides) .btn:not(.ghost):not(.danger):hover { filter:brightness(1.06); }
+  #payouts .potax { background:var(--pv); color:#120f1a; border:3px solid #fff; outline:2px dashed #120f1a; outline-offset:-8px; border-radius:14px; padding:14px 16px; }
+  #payouts .potax .muted { color:#3a2f55; } #payouts .potax .big, #payouts .potax .big.green { color:#120f1a; font-size:26px; }
+  body.light #payouts .potax { background:#1a1426; color:#fff; border-color:var(--pv); outline-color:var(--pv); } body.light #payouts .potax .muted { color:#d8ccff; } body.light #payouts .potax .big { color:#fff; }
+  #poStats { align-items:stretch; } #poStats .stat { align-self:stretch; margin:0; padding:10px 14px; } #poStats .stat.vbadge { background:var(--pv); } body.light #poStats .stat.vbadge { background:#1a1426; }
+  @media (max-width:760px) { .vdn { font-size:40px; } }
+
+  /* Payouts fills the PC screen: no empty space */
+  #payouts { --poD:#2fa866; --poE:#9a80e8; --poM:#d9668f; --poO:#bd8f22; --poN:#5e5475; }
+  body.light #payouts { --poD:#1d8a4e; --poE:#6a4fd0; --poM:#c2336a; --poO:#a35a00; --poN:#c9c0de; }
+  .potax:empty { display:none; } .potax { border:1px solid var(--line); border-radius:10px; padding:10px 12px; display:grid; grid-template-columns:1fr 1fr; gap:8px; background:var(--card2, transparent); }
+  .potax .big { font-size:22px; } .potax .muted { font-size:12px; } .potax p { grid-column:1 / -1; margin:0; }
+  .potaxset { border-top:1px solid var(--line); margin-top:14px; padding-top:4px; } .potaxset .f { display:flex; flex-direction:column; gap:4px; }
+  #poList .potx { font-size:12px; white-space:nowrap; } #poList .posp { font-size:13px; line-height:1.5; } #poList .posp i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:4px; }
+  #poList td.posp { white-space:normal; min-width:200px; } #poList .posp > span { white-space:nowrap; margin-right:10px; display:inline-block; }
+  .potaxset label { min-width:0; } .potaxset select, .potaxset input { width:100%; min-width:0; box-sizing:border-box; } #poFirm .muted { font-size:12px; }
+  /* PC: two columns, each stretched to the bottom of the screen: left = list, then date + chart; right = form, then firms */
+  @media (min-width:761px) { .pogrid { display:grid; grid-template-columns:minmax(0,2fr) minmax(300px,1fr); gap:14px; min-height:calc(100vh - 42px); }
+    .pocol { display:flex; flex-direction:column; gap:14px; min-width:0; } .pocol .card { margin:0; }
+    .porow2 { flex:1; display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:14px; min-height:240px; }
+    .pofirm { flex:1; } .podate, .pochart, .pofirm { display:flex; flex-direction:column; min-height:200px; } }
+  @media (max-width:760px) { .pocol, .porow2 { display:contents; } }
+  .podate .big { font-size:24px; } .podate .stat { margin-bottom:10px; } #poDate table td { padding:4px 6px; }
+  #poChart { flex:1; display:flex; flex-direction:column; min-height:180px; position:relative; }
+  .pol { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12px; color:var(--muted); margin-bottom:8px; } .pol i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  .pobars { flex:1; display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:6px; align-items:end; border-bottom:1px solid var(--line); min-height:120px; position:relative; }
+  .pobar { height:100%; display:flex; flex-direction:column-reverse; gap:2px; cursor:default; outline-offset:2px; border-radius:4px; }
+  .pobar:hover, .pobar:focus-visible { background:color-mix(in srgb, var(--text) 6%, transparent); }
+  .pobar > b { display:block; min-height:2px; } .pobar > b:last-child { border-radius:4px 4px 0 0; }
+  .pomx { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:6px; font-size:11px; color:var(--muted); text-align:center; margin-top:4px; } .pomx .now { color:var(--text); font-weight:700; }
+  .potop { margin-left:auto; font-size:11px; color:var(--muted); }
+  .potip { position:absolute; z-index:5; pointer-events:none; background:var(--card2, var(--card)); border:1px solid var(--line); border-radius:8px; padding:6px 9px; font-size:12px; white-space:nowrap; box-shadow:0 4px 14px rgba(0,0,0,.3); }
+  .potip i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:5px; }
+  @media (max-width:760px) { .pogrid { display:flex; flex-direction:column; } .poside { order:-3; } .pohero { order:-2; } .pomain { order:-1; } #poStats { grid-template-columns:1fr 1fr; gap:8px 12px; } #poStats .big { font-size:19px; } #poStats .stat:first-child { grid-column:1 / -1; } }
   @media (min-width:761px) and (max-width:1500px) { #p27v[data-v=quarters] { grid-template-columns:repeat(2,minmax(0,1fr)); }
     #p27v[data-v=week] { grid-template-columns:repeat(2,minmax(0,1fr)); } #p27v[data-v=week] > .p27card:nth-child(4) { grid-column:1 / -1; }
     #p27v[data-v=today] > .p27card:nth-child(3) { grid-column:1 / -1; } #p27v[data-v=today] { grid-template-rows:none; } }
@@ -423,6 +477,7 @@
   <button type="button" data-t="first">Which debt first</button>
   <button type="button" data-t="date">Debt-free date</button>
   <button type="button" data-t="prog">Progress</button>
+  <button type="button" data-t="payouts">Payouts</button>
   <button type="button" data-t="p27" data-s="2027">2027 Planner</button>
   <button type="button" id="tabMore" aria-expanded="false">More</button>
 </nav>
@@ -589,6 +644,48 @@
   <div class="card"><h3 id="checkTitle">Check off payments</h3><div class="scroll" id="checkList"></div><div class="msg" id="checkMsg"></div></div>
   <div class="card"><h3>Balances</h3><div id="balBars"></div>
     <p class="note">Update a balance on the Bills tab (Edit) when your statement comes.</p></div>
+</section>
+
+<section id="payouts">
+ <div class="pogrid">
+ <div class="pocol pocolL">
+  <div class="card vhero pohero"><div class="vhead"><small id="poWhen"></small><span class="vdn">PAYOUTS</span></div>
+    <p class="vsub">Money you took out of a funded account, and where it went. You type the split. "To debt" can lower a debt's balance, which moves your debt-free date.</p>
+    <div class="row" id="poStats"></div></div>
+  <div class="card pomain"><h3>All payouts</h3>
+    <div class="scroll" id="poList"></div>
+    <h3 style="margin-top:16px">Month by month</h3><div class="scroll" id="poMonths"></div>
+  </div>
+  <div class="porow2">
+  <div class="card podate"><h3>Debt-free date</h3><div id="poDate"></div></div>
+  <div class="card pochart"><h3 id="poChartT">By month</h3><div id="poChart"></div></div>
+  </div>
+ </div>
+ <div class="pocol pocolR">
+  <div class="card poside"><h3 id="poTitle">Add a payout</h3>
+    <form id="poForm" autocomplete="off">
+      <label class="f">Amount $<input name="amt" inputmode="decimal" required></label>
+      <label class="f">Firm / account<input name="firm" maxlength="60" list="poFirms" placeholder="e.g. Firm name · account #1"></label><datalist id="poFirms"></datalist>
+      <label class="f">Date<input name="date" type="date" required></label>
+      <details id="poSplit"><summary>Split it <span class="muted" id="poSplitSum"></span></summary>
+        <label class="f">To debt $<input name="debt" inputmode="decimal"></label>
+        <label class="f poDebtOnly">Which debt<select name="bill"></select></label>
+        <label class="f chk poDebtOnly"><input type="checkbox" name="lower" checked> Lower that debt's balance (moves your debt-free date)</label>
+        <label class="f">To evals $<input name="evals" inputmode="decimal"></label>
+        <label class="f">Pay myself $<input name="me" inputmode="decimal"></label>
+        <label class="f">Other $<input name="other" inputmode="decimal"></label>
+      </details>
+      <p class="note" id="poLeft"></p>
+      <div class="potax" id="poTax"></div>
+      <div class="row" style="gap:8px"><button class="btn" type="submit" id="poSubmit">Add payout</button><button type="button" class="btn ghost" id="poCancel" hidden>Cancel</button></div>
+    </form>
+    <div class="msg" id="poMsg"></div>
+    <div class="potaxset"><h3>Taxes</h3>
+      <div class="row" style="gap:10px;flex-wrap:nowrap"><label class="f" style="flex:0 0 96px">Your rate %<input id="poRate" inputmode="decimal" maxlength="6"></label>
+      <label class="f" style="flex:1">Work it out on<select id="poOn"><option value="all">The whole payout</option><option value="me">Only the Pay myself part</option></select></label></div></div></div>
+  <div class="card pofirm"><h3>By firm / account</h3><div class="scroll" id="poFirm"></div></div>
+ </div>
+ </div>
 </section>
 
 <section id="p27">

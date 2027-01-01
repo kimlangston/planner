@@ -166,10 +166,30 @@
   // Split debts: one per PART per month. The part is in the record's id ("q" + yyyymm + part + bill id), so an older copy
   // that rebuilds records field by field still keeps it, and PC + phone checking the same part make the same record.
   const partPayId = (billId, ymStr, i) => ("q" + String(ymStr).replace("-", "") + i + billId).slice(0, 24);
+  // Payouts: money taken out of a funded trading account, split by hand into to debt / to evals / other.
+  // The debt part can lower one debt's balance: a normal payment record with id "pp" + the payout's id tail ("po" + tail).
+  const payoutPay = (p) => /^pp[a-z0-9]{4,22}$/.test(String(p && p.id || ""));
+  const payoutPayId = (payoutId) => "pp" + String(payoutId).slice(2);
+  const pc2 = (x) => Math.round((num(x) || 0) * 100) / 100;
+  function payoutOk(p) {   // amount > 0; each part 0 or more; the parts never add up to more than the amount
+    if (!p) return false; const a = pc2(p.amt); if (!(a > 0)) return false;
+    const parts = [p.debt, p.evals, p.me, p.other].map((x) => (x === "" || x == null ? 0 : num(x)));
+    if (parts.some((x) => !Number.isFinite(x) || x < 0)) return false;
+    return Math.round(parts.reduce((s, x) => s + x, 0) * 100) <= Math.round(a * 100);
+  }
+  // Taxes: the user types their own rate once (never suggested here). on = "all" (the whole payout) or "me" (only the Pay myself part).
+  function payoutTax(p, tax) { const rate = num(tax && tax.rate); if (!p || !(rate > 0) || rate > 100) return 0; const base = tax.on === "me" ? pc2(p.me) : pc2(p.amt); return Math.round(base * rate) / 100; }
+  function payoutTotals(list, from, to, tax) {   // tax = the user's own { rate, on } (optional); from / to = "YYYY-MM-DD" (inclusive); blank = no limit
+    const t = { n: 0, amt: 0, debt: 0, evals: 0, me: 0, other: 0, left: 0, tax: 0 };
+    for (const p of list || []) { if ((from && p.date < from) || (to && p.date > to)) continue;
+      t.n++; t.amt += pc2(p.amt); t.debt += pc2(p.debt); t.evals += pc2(p.evals); t.me += pc2(p.me); t.other += pc2(p.other); t.tax += payoutTax(p, tax); }
+    for (const k of ["amt", "debt", "evals", "me", "other", "tax"]) t[k] = Math.round(t[k] * 100) / 100;
+    t.left = Math.round((t.amt - t.debt - t.evals - t.me - t.other) * 100) / 100; return t;
+  }
   const payPart = (p) => { const m = /^q(\d{4})(\d{2})([1-3])/.exec(String(p && p.id || "")); return m && p.ym === m[1] + "-" + m[2] ? +m[3] : 0; };
-  function payRecords(pays, billId) {
+  function payRecords(pays, billId) {   // a payout's debt part (id pp...) is its own payment, never merged with the month's check-off
     const best = new Map();
-    for (const p of pays || []) if (p && p.bill === billId) { const key = p.ym + "|" + payPart(p), o = best.get(key); if (!o || p.t > o.t || (p.t === o.t && p.id > o.id)) best.set(key, p); }
+    for (const p of pays || []) if (p && p.bill === billId) { const key = payoutPay(p) ? "pp|" + p.id : p.ym + "|" + payPart(p), o = best.get(key); if (!o || p.t > o.t || (p.t === o.t && p.id > o.id)) best.set(key, p); }
     return [...best.values()];
   }
   function paidSince(bill, pays) { const at = Number(bill.balAt) || 0; return payRecords(pays, bill.id).filter((p) => p.t > at).reduce((s, p) => s + (num(p.amt) || 0), 0); }
@@ -202,7 +222,7 @@
   }
 
   const api = { num, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, compareFacts, payRecords, paidSince, effBalance, payTime, balTime, extraNeeded, paymentFor, DAY,
-    payDaysIn, okSplit, partsFor, splitTotal, partPayId, payPart,
+    payDaysIn, okSplit, partsFor, splitTotal, partPayId, payPart, payoutPay, payoutPayId, payoutOk, payoutTotals, payoutTax,
     okPattern, amountFor, avgAmount, parsePattern, aprOf, subMonthly, renewalsBetween, nextRenewal, planLeftN, planLeft, planDates, planPaid, planMonthly, PLAN_PER_YEAR };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.DPL = api;
 })(typeof self !== "undefined" ? self : this);

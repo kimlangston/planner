@@ -1,6 +1,6 @@
 // Offline: keeps the app's own files on the phone. Never stores or sends your numbers (those stay in the phone's storage).
-const CACHE = "debt-planner-v12";   // bump on every phone publish (v5 = total row + fact line, v6 = check-off lowers a debt balance, v7 = 2027 Planner + daily passage, v10 = Vibez HQ name + 2027 full width, v11 = phone sync bar on Home, v12 = Payouts)
-const FILES = ["./", "./index.html", "./logic.js", "./sync.js", "./passages.js", "./app.js", "./manifest.webmanifest", "./icon-180.png", "./icon-512.png"];
+const CACHE = "debt-planner-v13";   // bump on every phone publish (v5 = total row + fact line, v6 = check-off lowers a debt balance, v7 = 2027 Planner + daily passage, v10 = Vibez HQ name + 2027 full width, v11 = phone sync bar on Home, v12 = Payouts)
+const FILES = ["./", "./index.html", "./logic.js", "./sync.js", "./passages.js", "./app.js", "./manifest.webmanifest", "./icon-180.png", "./icon-512.png", "./guides/swansong.json"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 // Cached copy first (works with no signal); refresh it in the background when online, so an update shows on the next open.

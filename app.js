@@ -18,7 +18,7 @@
 
   // fixed ids so the PC and the phone start with the SAME default categories (no doubles after the first sync)
   const DEFAULT_CATS = () => [["defgroceries", "Groceries"], ["deffooddelivery", "Food delivery", true], ["defgas", "Gas"], ["defshopping", "Shopping"], ["deffun01", "Fun"]].map(([id, name, food]) => ({ id, name, limit: "", food: !!food }));
-  const blank = () => ({ v: 1, savedAt: 0, bills: [], pay: { sched: "biweekly", amount: "", next: "" }, cats: DEFAULT_CATS(), spend: [], subs: [], pays: [], reads: [], habits: [], hdone: [], plan27: [], payouts: [], taxset: [],
+  const blank = () => ({ v: 1, savedAt: 0, bills: [], pay: { sched: "biweekly", amount: "", next: "" }, cats: DEFAULT_CATS(), spend: [], subs: [], pays: [], reads: [], habits: [], hdone: [], plan27: [], payouts: [], taxset: [], gticks: [],
     foodTarget: "", extra: 0, plan: "", pin: "", goal: "2027-12", targets: {}, paid: {}, planStart: null });
   // Accept a saved copy, filling anything missing (belt and braces; the CSP already blocks scripts): only known
   // types/marks, only ids shaped like uid(), whole-number days, so nothing odd from a file ever reaches innerHTML.
@@ -74,11 +74,14 @@
       firm: txt(x.firm, 60).trim(), amt: c2(x.amt), debt: c2(x.debt), evals: c2(x.evals), me: c2(x.me), other: c2(x.other), bill: debtIds.has(x.bill) ? x.bill : "", lower: x.lower === true, pt: Number.isFinite(x.pt) && x.pt > 0 ? x.pt : 0 }));
     const pays2 = withPayoutPays(pays, payouts);
     // the user's own tax rate (one row, a list so an older copy can't drop it): rate 0-100 or "", on = "all" | "me"
+    // guide step ticks: one row per ticked step, id made from game + step (PC and phone ticking the same step = the same row)
+    const gticks = arr(o.gticks).filter((x) => /^gt[a-z0-9]{4,22}$/.test(x.id) && /^[a-z0-9-]{1,40}$/.test(String(x.g)) && /^[a-z0-9-]{1,40}$/.test(String(x.s)))
+      .map((x) => ({ id: x.id, ...uk(x), g: x.g, s: x.s, t: Number.isFinite(x.t) ? x.t : 0 }));
     const taxset = arr(o.taxset).filter((x) => x.id === "taxset0001").slice(0, 1).map((x) => { const r = L.num(x.rate); return { id: x.id, ...uk(x), rate: Number.isFinite(r) && r > 0 && r <= 100 ? Math.round(r * 100) / 100 : "", on: x.on === "me" ? "me" : "all" }; });
     const targets = {}; if (o.targets && typeof o.targets === "object") for (const [k, v] of Object.entries(o.targets)) if (billIds.has(k) && L.parseYm(v) != null) targets[k] = v;
     const paid = {}; if (o.paid && typeof o.paid === "object") for (const [k, v] of Object.entries(o.paid)) if (/^\d{4}-\d{2}$/.test(k) && Array.isArray(v)) paid[k] = v.filter((x) => billIds.has(String(x).replace(/#[1-3]$/, "")));   // "id#2" = part 2 of a split bill
     const pay = { ...b.pay, ...(o.pay && typeof o.pay === "object" ? o.pay : {}) }; if (!L.PER_YEAR[pay.sched]) pay.sched = "biweekly"; if (!L.parseYmd(pay.next)) pay.next = "";
-    return { ...b, ...(typeof o.pv === "string" && o.pv === DPS.partSig(o.paid) ? { pv: DPS.partSig(paid) } : {}), bills, cats, spend, subs, pays: pays2, reads, habits, hdone, plan27, payouts, taxset, pay, targets, paid,
+    return { ...b, ...(typeof o.pv === "string" && o.pv === DPS.partSig(o.paid) ? { pv: DPS.partSig(paid) } : {}), bills, cats, spend, subs, pays: pays2, reads, habits, hdone, plan27, payouts, taxset, gticks, pay, targets, paid,
       foodTarget: Number.isFinite(L.num(o.foodTarget)) ? L.num(o.foodTarget) : "", extra: Math.max(0, L.num(o.extra) || 0),
       plan: o.plan === "snowball" || o.plan === "avalanche" ? o.plan : "", pin: billIds.has(o.pin) ? o.pin : "",
       goal: L.parseYm(o.goal) != null ? o.goal : b.goal, planStart: Number.isInteger(o.planStart) ? o.planStart : null, savedAt: Number(o.savedAt) || 0,
@@ -164,6 +167,7 @@
     document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
     document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === t));
     $("tabMenu").value = t;
+    if (t === "guides") gdOpen();
   }
   $("tabMenu").innerHTML = [...document.querySelectorAll("#tabs button[data-t]")].map((b) => `<option value="${b.dataset.t}">${esc(b.textContent)}</option>`).join("");
   $("tabs").addEventListener("click", (e) => { const t = e.target.dataset.t; if (t) { showTab(t); window.scrollTo(0, 0); } });
@@ -1363,7 +1367,184 @@
   });
   { const mq = matchMedia("(min-width:761px)"); if (mq.matches) $("poSplit").open = true; }
 
-  function renderAll() { renderBills(); renderPay(); renderCal(); renderSpend(); renderSubs(); renderFirst(); renderDate(); renderProg(); renderPayouts(); renderP27(); renderHome(); }
+  // ---------- Guides (game walkthroughs; content = one JSON per game, read only) ----------
+  const GUIDES = [{ game: "swansong", file: "guides/swansong.json", short: "SWANSONG" }];
+  const GD = { game: GUIDES[0].game, data: null, err: "", loading: null, part: null, flat: [], stream: -1 };
+  const gdId = (g, s) => { const x = g + "|" + s; let h = 0x811c9dc5, h2 = 5381; for (let i = 0; i < x.length; i++) { h ^= x.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; h2 = (Math.imul(h2, 33) + x.charCodeAt(i)) >>> 0; }
+    return ("gt" + h.toString(36) + h2.toString(36)).slice(0, 24); };
+  const gdInl = (t) => esc(String(t ?? "")).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  const gdTicks = () => new Set(S.gticks.filter((x) => x.g === GD.game).map((x) => x.s));
+  const gdLocal = (k, v) => { try { if (v === undefined) return localStorage.getItem("vhq.guide." + GD.game + "." + k); localStorage.setItem("vhq.guide." + GD.game + "." + k, v); } catch { return null; } };   // this device only: last open part
+  function gdOpen() {
+    if (GD.data || GD.loading) return renderGuides();
+    GD.loading = fetch(GUIDES.find((x) => x.game === GD.game).file, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then((d) => { GD.data = d; GD.flat = []; for (const p of d.parts || []) for (const s of p.steps || []) GD.flat.push({ p, s }); GD.err = ""; })
+      .catch((e) => { GD.err = "The guide didn't load (" + e.message + "). Reload the page to try again."; })
+      .finally(() => { GD.loading = null; renderGuides(); gdHash(); gdStartLoad(); });
+    renderGuides();
+  }
+  // "Start where I am" (PC only): one tap ticks the steps the local progress file marks as played, with a confirm
+  // line first and an Undo that takes back exactly those ticks. The phone has no server, so it never sees this.
+  GD.start = null; GD.confirm = false;
+  function gdStartLoad() {
+    if (!PC || !GD.data) return;
+    fetch("/api/guide-start?g=" + GD.game, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((p) => {
+      if (!p) return; const parts = new Set(p.doneParts || []), steps = new Set(p.doneSteps || []);
+      const ids = GD.flat.filter((f) => parts.has(f.p.id) || steps.has(f.s.id)).map((f) => f.s.id), here = GD.data.parts.find((x) => x.id === p.youAreHere);
+      GD.start = ids.length ? { ids, here } : null; renderGuides();
+    }).catch(() => {});
+  }
+  const gdUndoList = () => { try { return JSON.parse(gdLocal("startAdded") || "[]"); } catch { return []; } };
+  function gdStartApply() {
+    const tk = gdTicks(), add = GD.start.ids.filter((s) => !tk.has(s)), t0 = Date.now() - add.length;
+    add.forEach((s, i) => S.gticks.push({ id: gdId(GD.game, s), g: GD.game, s, t: t0 + i }));
+    gdLocal("startAdded", JSON.stringify(add.map((s, i) => [s, t0 + i]))); GD.confirm = false; save();   // [step, t]: Undo only takes back ticks still stamped by this batch
+    if (GD.start.here) { GD.part = GD.start.here.id; gdLocal("part", GD.part); }
+    renderGuides(); msg("gdMsg", "Ticked " + add.length + " played step" + (add.length === 1 ? "" : "s") + ". You're at " + (GD.start.here ? GD.start.here.title : "the next step") + ".");
+  }
+  function gdStartUndo() {
+    const back = new Map(gdUndoList().filter((x) => Array.isArray(x)).map(([s, t]) => [s, t])), n0 = S.gticks.length;
+    S.gticks = S.gticks.filter((x) => !(x.g === GD.game && back.has(x.s) && back.get(x.s) === x.t)); const n = n0 - S.gticks.length;
+    gdLocal("startAdded", "[]"); save(); renderGuides(); msg("gdMsg", "Undone: took back " + n + " tick" + (n === 1 ? "" : "s") + ".");
+  }
+  function gdHere() {   // the step after the one ticked most recently; nothing ticked = the first step; all ticked = null
+    const tk = gdTicks(); if (!GD.flat.length) return null;
+    const last = S.gticks.filter((x) => x.g === GD.game).reduce((a, x) => (!a || x.t > a.t ? x : a), null);
+    const i = last ? GD.flat.findIndex((f) => f.s.id === last.s) : -1;
+    for (let j = i + 1; j < GD.flat.length; j++) if (!tk.has(GD.flat[j].s.id)) return GD.flat[j];
+    return GD.flat.find((f) => !tk.has(f.s.id)) || null;
+  }
+  function gdItem(it, n) {
+    const chk = it.check ? '<span class="gchk" title="Not confirmed in sources: read it on screen">CHECK</span>' : "", src = Array.isArray(it.src) && it.src.length ? `<span class="gsrc">(${it.src.map(esc).join(", ")})</span>` : "";
+    const T = (x) => gdInl(x), tail = chk + src;
+    switch (it.type) {
+      case "do": return `<div class="gi gi-do"><span class="gin">${n}.</span>${T(it.text)}${tail}</div>`;
+      case "pick": return `<div class="gi gi-pick">✅ <b>PICK</b> ${T(it.text)}${it.why ? ` <span class="muted">· ${T(it.why)}</span>` : ""}${tail}</div>`;
+      case "skip": return `<div class="gi gi-skip">⏭ <b>SKIP</b> ${T(it.text)}${it.why ? `<div class="muted">Why: ${T(it.why)}</div>` : ""}${it.cost ? ` <span class="muted">(${T(it.cost)})</span>` : ""}${tail}</div>`;
+      case "stop": return `<div class="gi gi-stop">⛔ ${T(it.text)}${tail}</div>`;
+      case "warn": return `<div class="gi gi-warn">⚠ ${T(it.text)}${tail}</div>`;
+      case "feed": return `<div class="gi gi-feed">🩸 <b>FEED HERE</b> ${T(it.text)}${it.delta != null ? ` <span class="muted">(${T(it.delta)})</span>` : ""}${tail}</div>`;
+      case "safe": return `<div class="gi gi-safe">🛡 <b>SAFE ZONE</b> ${T(it.text)}${tail}</div>`;
+      case "coin": return `<div class="gi gi-coin">🪙 ${T(it.text)}${tail}</div>`;
+      case "ifsee": return `<div class="gi gi-ifsee">If you see <b>${T(it.see)}</b> → ${T(it.do)}${tail}</div>`;
+      case "xp": return `<div class="gi gi-xp"><b>+${T(it.amount)} XP</b> ${T(it.text)}${tail}</div>`;
+      case "note": return `<div class="gi gi-note">${T(it.text)}${tail}</div>`;
+      case "talk": return `<div class="gi gi-talk ${it.tag === "pick" || it.tag === "skip" ? it.tag : ""}">💬 ${it.text ? T(it.text) : `${it.who && it.who !== "Talk" ? `<span class="gwho">${T(it.who)}:</span>` : ""}${(it.lines || []).map(T).join(" → ")}`}${it.cost ? ` <span class="muted">(${T(it.cost)})</span>` : ""}${tail}</div>`;
+      case "code": return `<div class="gi gi-code"><span class="muted">${T(it.label)}</span><span class="gcv">${T(it.value)}</span><button type="button" class="btn ghost small" data-gdcopy="${esc(String(it.value))}">Copy</button></div>`;
+      case "puzzle": return `<div class="gi gi-puzzle"><b>🧩 ${T(it.title)}</b>${it.kind ? ` <span class="muted">· ${T(it.kind)}</span>` : ""}${tail}${(it.clues || []).length ? "<ul>" + it.clues.map((c) => `<li>${T(c)}</li>`).join("") + "</ul>" : ""}${it.hint ? `<details><summary>Hint</summary>${T(it.hint)}</details>` : ""}<details><summary>Show the answer</summary><div class="gans">${T(it.answer)}</div>${it.detail ? `<div class="muted">${T(it.detail)}</div>` : ""}</details></div>`;
+      case "spoiler": return `<div class="gi gi-spoiler"><details><summary>${T(it.title)} (spoiler)</summary>${T(it.text)}</details></div>`;
+      case "table": return `<div class="gi gdtbl scroll"><table><tr>${(it.head || []).map((h) => `<th>${T(h)}</th>`).join("")}</tr>${(it.rows || []).map((r) => "<tr>" + r.map((c) => `<td>${T(c)}</td>`).join("") + "</tr>").join("")}</table>${tail}</div>`;
+      case "upgrade": return `<div class="gi gdbox">${gdUpgrade(it)}</div>`;
+      default: return "";
+    }
+  }
+  function gdUpgrade(u) {
+    return `<h4>${gdInl(u.title || "⚡ Upgrade")}${u.final ? ' <span class="gchk">FINAL</span>' : ""}${u.check ? ' <span class="gchk">CHECK</span>' : ""}</h4>` +
+      (u.from != null ? `<div class="muted">From ${gdInl(u.from)} XP${u.fromNote ? " · " + gdInl(u.fromNote) : ""}</div>` : "") +
+      ((u.rows || []).length ? "<table><tr><th>Buy</th><th class=num>Cost</th><th class=num>XP left</th></tr>" + u.rows.map((r) => `<tr><td>${gdInl(r.buy)}${r.tag ? ` <span class="gchk">${gdInl(r.tag)}</span>` : ""}</td><td class=num>${gdInl(r.cost)}</td><td class=num>${gdInl(r.left)}</td></tr>`).join("") + "</table>" : "") +
+      (u.bank != null ? `<div>Bank: <b>${gdInl(u.bank)}</b></div>` : "") + ((u.skip || []).length ? u.skip.map((x) => `<div class="gi gi-skip">⏭ ${gdInl(x.text)}${x.why ? " · " + gdInl(x.why) : ""}</div>`).join("") : "") +
+      (u.note ? `<p class="gi-note" style="margin:6px 0 0">${gdInl(u.note)}</p>` : "");
+  }
+  const gdItems = (list) => { let n = 0; return (list || []).map((it) => gdItem(it, it.type === "do" ? ++n : n)).join(""); };
+  function gdStep(s, tk, here) {
+    const on = tk.has(s.id), h = here && here.s.id === s.id;
+    return `<div class="gdstep${on ? " ticked" : ""}${h ? " here" : ""}" id="gd-${esc(s.id)}" data-step="${esc(s.id)}"><div class="gdsh">
+      <button type="button" class="gdtick" data-gdtick="${esc(s.id)}" aria-pressed="${on}" title="${on ? "Untick this step" : "Tick this step off"}">${on ? "✓" : ""}</button>
+      <div class="gdst"><b class="gdt">${s.n != null ? esc(String(s.n)) + " · " : ""}${gdInl(s.title)}</b>${h ? '<span class="gdhl">YOU ARE HERE</span>' : ""}<a class="gdlink" href="#guides/${GD.game}/${esc(s.id)}" title="Link to this step">#</a>
+      ${s.where ? `<p class="gdwhere">📍 ${gdInl(s.where)}</p>` : ""}</div></div>
+      <div class="gditems">${gdItems(s.items)}</div></div>`;
+  }
+  function renderGuides() {
+    if (!$("guides").classList.contains("on") && !GD.data) return;
+    if (GD.err) { $("gdHead").innerHTML = `<p class="bad">${esc(GD.err)}</p>`; return; }
+    if (!GD.data) { $("gdHead").innerHTML = '<p class="muted">Loading the guide…</p>'; return; }
+    const d = GD.data, tk = gdTicks(), here = gdHere(), done = GD.flat.filter((f) => tk.has(f.s.id)).length, all = GD.flat.length;
+    if (!GD.part || !d.parts.some((p) => p.id === GD.part)) { const saved = gdLocal("part"); GD.part = d.parts.some((p) => p.id === saved) ? saved : here ? here.p.id : d.parts[0].id; }
+    const gi = GUIDES.find((x) => x.game === GD.game);
+    $("gdHead").innerHTML = `<div class="vhead"><small>Game guide${d.platform ? " · " + esc(d.platform) : ""}</small><span class="vdn">${esc(gi.short)}</span></div>
+      <p class="gdfull">${gdInl(d.title)}</p><p class="gdgoal">${gdInl(d.goal || "")}</p>
+      <div class="vbadge"><div class="gdprog"><span class="big">${done}</span><span>of ${all} steps ticked</span></div><div class="gdbar"><i style="width:${all ? Math.round(done / all * 100) : 0}%"></i></div>
+      <div style="font-size:12px">${here ? "Next: " + gdInl(here.p.title) : all ? "All done 🎉" : ""}</div></div>
+      <div class="gdbtns">${here ? '<button type="button" class="btn" id="gdGoHere">▶ You are here</button>' : ""}<button type="button" class="btn ghost" id="gdStreamBtn">📺 Stream mode</button></div>
+      ${GD.start && !done && !GD.confirm ? `<div class="gdstart"><button type="button" class="btn ghost" id="gdStart">⏩ Start where I am</button><div class="muted">Ticks the ${GD.start.ids.length} steps you've already played${GD.start.here ? ", then opens " + gdInl(GD.start.here.title) : ""}.</div></div>` : ""}
+      ${GD.start && GD.confirm ? `<div class="gdstart gdconfirm"><b>Tick ${GD.start.ids.length} played steps${GD.start.here ? " and start at " + gdInl(GD.start.here.title) : ""}?</b> You can undo it.<div class="gdbtns"><button type="button" class="btn" id="gdStartYes">Yes, tick them</button><button type="button" class="btn ghost" id="gdStartNo">Cancel</button></div></div>` : ""}
+      ${gdUndoList().length && done ? `<div class="gdstart"><button type="button" class="btn ghost small" id="gdStartUndo">↩ Undo "Start where I am" (${gdUndoList().length} ticks)</button></div>` : ""}
+      <div class="msg" id="gdMsg"></div>
+      <p class="muted" style="font-size:11px;margin:8px 0 0">Guide ${esc(d.guideVersion || "")}${d.updated ? " · updated " + esc(d.updated) : ""}. Ticks sync with your phone.</p>`;
+    const groups = d.groups && d.groups.length ? d.groups : [{ id: "", title: "" }], cnt = (p) => [(p.steps || []).filter((s) => tk.has(s.id)).length, (p.steps || []).length];
+    $("gdParts").innerHTML = groups.map((g) => { const ps = d.parts.filter((p) => (p.group || "") === g.id || (!g.id && !p.group)); if (!ps.length) return "";
+      return (g.title ? `<div class="gdgroup">${gdInl(g.title)}</div>` : "") + ps.map((p) => { const [a, b] = cnt(p);
+        return `<button type="button" class="gdp${p.id === GD.part ? " on" : ""}" data-gdpart="${esc(p.id)}"><span>${gdInl(p.title)}</span>${here && here.p.id === p.id ? '<span class="gdhere">HERE</span>' : ""}<span class="gdn${b && a === b ? " done" : ""}">${b ? (a === b ? "✓ " : "") + a + "/" + b : "read"}</span></button>`; }).join(""); }).join("");
+    $("gdSel").innerHTML = d.parts.map((p) => { const [a, b] = cnt(p); return `<option value="${esc(p.id)}">${esc(p.title)}${b ? " (" + a + "/" + b + ")" : ""}</option>`; }).join(""); $("gdSel").value = GD.part;
+    const p = d.parts.find((x) => x.id === GD.part), [a, b] = cnt(p), gnote = (d.groups || []).find((g) => g.id === p.group);
+    const goals = (p.goals || []).length ? `<h4 style="margin:0 0 4px">Goals</h4><ul class="gdgoals">${p.goals.map((g) => { const ok = (g.steps || []).length && g.steps.every((s) => tk.has(s)); return `<li>${ok ? '<span class="gok">✓</span> ' : ""}${gdInl(g.text)}</li>`; }).join("")}</ul>${p.goalsNote ? `<p class="gi-note">${gdInl(p.goalsNote)}</p>` : ""}` : "";
+    const hunger = p.hunger ? `<div class="gdbox"><h4>🩸 Hunger</h4><div class="muted">Start: ${gdInl(p.hunger.start)}</div><table><tr><th>Where</th><th class=num>±</th><th class=num>Hunger</th></tr>${(p.hunger.rows || []).map((r) => `<tr><td>${gdInl(r.text)}</td><td class=num>${gdInl(r.delta)}</td><td class=num><b>${gdInl(r.total)}</b></td></tr>`).join("")}</table>${p.hunger.note ? `<p class="gi-note">${gdInl(p.hunger.note)}</p>` : ""}</div>` : "";
+    const aside = [p.upgrade ? `<div class="gdbox">${gdUpgrade(p.upgrade)}</div>` : "", hunger, goals ? `<div class="gdbox">${goals}</div>` : ""].filter(Boolean).join("");
+    $("gdPart").innerHTML = `<div class="row" style="align-items:flex-start;gap:10px"><div style="flex:1;min-width:0"><h2 class="vkeep">${gdInl(p.title)}</h2>
+      <div class="gdsub">${p.who ? esc(p.who) + " · " : ""}${b ? a + " of " + b + " steps ticked" : "Read-through (no steps)"}${gnote && gnote.note ? " · " + gdInl(gnote.note) : ""}</div></div>
+      ${b ? `<button type="button" class="btn ghost small" id="gdPartAll">${a === b ? "Untick this part" : "Tick the whole part"}</button>` : ""}</div>
+      ${p.summary ? `<p>${gdInl(p.summary)}</p>` : ""}${p.noReturn ? `<div class="gdnoret">⛔ ${gdInl(p.noReturn.text)}${(p.noReturn.have || []).length ? "<br>Have first: " + p.noReturn.have.map(gdInl).join(" · ") : ""}</div>` : ""}
+      <div class="gdbody${aside ? " side" : ""}"><div>${(p.intro || []).length ? `<div class="gditems" style="margin:0 0 12px">${gdItems(p.intro)}</div>` : ""}<div class="gdsteps">${(p.steps || []).map((s) => gdStep(s, tk, here)).join("")}</div></div>${aside ? `<div class="gdaside">${aside}</div>` : ""}</div>`;
+    if (GD.stream >= 0) gdStreamDraw();
+  }
+  function gdShowPart(id, stepId) {
+    GD.part = id; gdLocal("part", id); renderGuides();
+    const el = stepId && document.getElementById("gd-" + stepId);
+    if (el) { el.scrollIntoView({ block: "start" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1700); } else $("gdPart").scrollIntoView({ block: "start" });
+  }
+  function gdTick(stepId, on) {
+    const id = gdId(GD.game, stepId);
+    S.gticks = S.gticks.filter((x) => !(x.g === GD.game && x.s === stepId));
+    if (on) S.gticks.push({ id, g: GD.game, s: stepId, t: Date.now() });
+    gdLocal("startAdded", "[]");   // a tick by hand after "Start where I am" ends its Undo (so Undo never takes back later ticks)
+    save(); renderGuides();
+  }
+  function gdHash() {   // #guides/<game>/<part or step id>: opens that exact spot (a link to one step)
+    const m = /^#guides(?:\/([a-z0-9-]{1,40})(?:\/([a-z0-9-]{1,40}))?)?$/.exec(location.hash); if (!m) return;
+    if (!$("guides").classList.contains("on")) showTab("guides");
+    if (!GD.data || (m[1] && m[1] !== GD.game)) return;
+    const id = m[2]; if (!id) return;
+    const part = GD.data.parts.find((p) => p.id === id), hit = GD.flat.find((f) => f.s.id === id);
+    if (part) gdShowPart(part.id); else if (hit) gdShowPart(hit.p.id, hit.s.id);
+  }
+  addEventListener("hashchange", gdHash);
+  $("gdParts").addEventListener("click", (e) => { const b = e.target.closest("[data-gdpart]"); if (b) gdShowPart(b.dataset.gdpart); });
+  $("gdSel").addEventListener("change", (e) => gdShowPart(e.target.value));
+  $("gdHead").addEventListener("click", (e) => {
+    if (e.target.id === "gdGoHere") { const h = gdHere(); if (h) gdShowPart(h.p.id, h.s.id); }
+    if (e.target.id === "gdStreamBtn") gdStreamOpen();
+    if (e.target.id === "gdStart") { GD.confirm = true; renderGuides(); }
+    if (e.target.id === "gdStartNo") { GD.confirm = false; renderGuides(); }
+    if (e.target.id === "gdStartYes") gdStartApply();
+    if (e.target.id === "gdStartUndo") gdStartUndo();
+  });
+  $("gdPart").addEventListener("click", (e) => {
+    const t = e.target.closest("button"); if (!t) return;
+    if (t.dataset.gdtick) gdTick(t.dataset.gdtick, t.getAttribute("aria-pressed") !== "true");
+    else if (t.id === "gdPartAll") { const p = GD.data.parts.find((x) => x.id === GD.part), tk = gdTicks(), allOn = p.steps.every((s) => tk.has(s.id)); const now = Date.now();
+      S.gticks = S.gticks.filter((x) => !(x.g === GD.game && p.steps.some((s) => s.id === x.s)));
+      if (!allOn) p.steps.forEach((s, i) => S.gticks.push({ id: gdId(GD.game, s.id), g: GD.game, s: s.id, t: now + i }));
+      save(); renderGuides(); }
+    else if (t.dataset.gdcopy != null) { navigator.clipboard && navigator.clipboard.writeText(t.dataset.gdcopy).then(() => { t.textContent = "Copied"; setTimeout(() => (t.textContent = "Copy"), 1200); }, () => {}); }
+  });
+  // stream mode: one step at a time, big text; Tick & next moves on
+  function gdStreamOpen() { const h = gdHere(); GD.stream = h ? GD.flat.indexOf(h) : 0; $("gdStream").hidden = false; document.body.style.overflow = "hidden"; gdStreamDraw(); }
+  function gdStreamClose() { GD.stream = -1; $("gdStream").hidden = true; document.body.style.overflow = ""; }
+  function gdStreamDraw() {
+    const f = GD.flat[GD.stream]; if (!f) return gdStreamClose();
+    const tk = gdTicks(), on = tk.has(f.s.id);
+    $("gdStream").innerHTML = `<div class="gdsbar"><b>${gdInl(f.p.title)}</b><span>Step ${GD.stream + 1} of ${GD.flat.length}</span><span>${on ? "✓ ticked" : ""}</span><button type="button" class="btn ghost small gdsx" data-gds="x">✕ Close</button></div>
+      <div class="gdsstep"><h3>${f.s.n != null ? esc(String(f.s.n)) + " · " : ""}${gdInl(f.s.title)}</h3>${f.s.where ? `<p class="gdwhere" style="font-size:.8em">📍 ${gdInl(f.s.where)}</p>` : ""}<div class="gditems">${gdItems(f.s.items)}</div></div>
+      <div class="gdsnav"><button type="button" class="btn ghost" data-gds="b"${GD.stream ? "" : " disabled"}>◀ Back</button><button type="button" class="btn" data-gds="n">${on ? "Next ▶" : "✓ Tick & next ▶"}</button></div>`;
+    $("gdStream").scrollTop = 0;
+  }
+  $("gdStream").addEventListener("click", (e) => { const b = e.target.closest("[data-gds]"); if (!b) return; const a = b.dataset.gds;
+    if (a === "x") return gdStreamClose(); if (a === "b") { GD.stream = Math.max(0, GD.stream - 1); return gdStreamDraw(); }
+    const f = GD.flat[GD.stream]; if (!gdTicks().has(f.s.id)) { S.gticks.push({ id: gdId(GD.game, f.s.id), g: GD.game, s: f.s.id, t: Date.now() }); save(); }
+    if (GD.stream < GD.flat.length - 1) GD.stream++; renderGuides(); gdStreamDraw(); });
+  addEventListener("keydown", (e) => { if (GD.stream < 0) return; if (e.key === "Escape") gdStreamClose(); else if (e.key === "ArrowRight") $("gdStream").querySelector('[data-gds="n"]').click(); else if (e.key === "ArrowLeft" && GD.stream) { GD.stream--; gdStreamDraw(); } });
+
+  function renderAll() { renderBills(); renderPay(); renderCal(); renderSpend(); renderSubs(); renderFirst(); renderDate(); renderProg(); renderPayouts(); renderGuides(); renderP27(); renderHome(); }
   // ---------- phone: Sync (1 = open the sync file from OneDrive, 2 = save it back) ----------
   async function syncOpen(file) {
     try {
@@ -1393,6 +1574,7 @@
 
   patPick(""); showDebtFields(); subFields(); renderAll();
   // the helper's "2027 Planner" button opens 127.0.0.1:8791/#p27: start on that tab (only names of real tabs count)
+  if (/^#guides\//.test(location.hash)) { gdHash(); }
   { const h = location.hash.slice(1); if ([...document.querySelectorAll("#tabs button")].some((b) => b.dataset.t === h)) { showTab(h); const top = () => window.scrollTo(0, 0); top(); addEventListener("load", () => setTimeout(top, 0), { once: true }); } }   // the browser jumps to #section on load; start at the top
   if (PC) checkBackup(); else phoneSay();
 })();

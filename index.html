@@ -224,7 +224,7 @@
   nav#tabs button[data-t]::before { width:22px; text-align:center; font-size:17px; flex:none; }
   nav#tabs button[data-t=home]::before { content:"🏠"; } nav#tabs button[data-t=bills]::before { content:"🧾"; } nav#tabs button[data-t=pay]::before { content:"💵"; }
   nav#tabs button[data-t=cal]::before { content:"📅"; } nav#tabs button[data-t=spend]::before { content:"🛍️"; } nav#tabs button[data-t=subs]::before { content:"🔁"; }
-  nav#tabs button[data-t=first]::before { content:"🎯"; } nav#tabs button[data-t=date]::before { content:"🏁"; } nav#tabs button[data-t=prog]::before { content:"📈"; } nav#tabs button[data-t=payouts]::before { content:"💸"; } nav#tabs button[data-t=p27]::before { content:"📖"; }
+  nav#tabs button[data-t=first]::before { content:"🎯"; } nav#tabs button[data-t=date]::before { content:"🏁"; } nav#tabs button[data-t=prog]::before { content:"📈"; } nav#tabs button[data-t=payouts]::before { content:"💸"; } nav#tabs button[data-t=guides]::before { content:"🎮"; } nav#tabs button[data-t=p27]::before { content:"📖"; }
   #tabMore::before { content:"☰"; font-size:19px; }
   @media (min-width:761px) {
     body { padding-left:232px; }
@@ -407,6 +407,53 @@
   #poStats { align-items:stretch; } #poStats .stat { align-self:stretch; margin:0; padding:10px 14px; } #poStats .stat.vbadge { background:var(--pv); } body.light #poStats .stat.vbadge { background:#1a1426; }
   @media (max-width:760px) { .vdn { font-size:40px; } }
 
+  /* Guides: game walkthroughs (data = one JSON per game). PC: parts list left, the open part right, both to the bottom */
+  #guides { --gdPick:#2fa866; --gdSkip:#ff8fa3; --gdStop:#ff5c7a; --gdWarn:#ffb86b; --gdFeed:#ff6b8b; }
+  body.light #guides { --gdPick:#1d8a4e; --gdSkip:#c2334f; --gdStop:#b0173a; --gdWarn:#a35a00; --gdFeed:#b0173a; }
+  @media (min-width:761px) { .gdgrid { display:grid; grid-template-columns:minmax(260px,320px) minmax(0,1fr); gap:14px; min-height:calc(100vh - 42px); align-items:stretch; }
+    .gdcol { display:flex; flex-direction:column; gap:14px; min-width:0; } .gdgrid .card { margin:0; } .gdnav { flex:1; display:flex; flex-direction:column; min-height:0; }
+    #gdParts { flex:1; overflow:auto; max-height:calc(100vh - 330px); } .gdpick { display:none !important; } }
+  @media (max-width:760px) { #gdParts { display:none; } .gdpick { display:flex; flex-direction:column; gap:4px; } }
+  .gdhead .vdn { font-size:40px; } .gdhead .gdfull { font-weight:700; margin:6px 0 2px; } .gdhead .gdgoal { font-size:13px; color:var(--muted); margin:0 0 10px; }
+  .gdprog { display:flex; align-items:baseline; gap:8px; margin:8px 0 2px; } .gdprog .big { font-size:26px; } .gdhead .vbadge { display:block; }
+  .gdpart h2.vkeep { font-family:"Rockwell Extra Bold","Bahnschrift","Arial Black",Impact,sans-serif; font-weight:900; font-size:26px; text-transform:uppercase; letter-spacing:.5px; color:var(--text); margin:0; }
+  @media (max-width:760px) { .gdhead .vdn { font-size:34px; } .gdpart h2.vkeep { font-size:21px; } }
+  .gdbar { height:8px; border-radius:99px; background:var(--line); overflow:hidden; margin:6px 0 4px; } .gdbar i { display:block; height:100%; background:var(--pv, #c9b6ff); border-radius:99px; }
+  .gdbtns { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .gdstart { margin-top:12px; font-size:13px; } .gdstart .muted { font-size:12px; margin-top:4px; } .gdconfirm { border:2px dashed var(--pv, #c9b6ff); border-radius:12px; padding:10px 12px; }
+  .gdgroup { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:12px 4px 4px; font-weight:700; }
+  .gdp { display:flex; align-items:center; gap:8px; width:100%; text-align:left; background:none; border:1px solid transparent; color:var(--text); padding:7px 8px; border-radius:9px; cursor:pointer; font:inherit; font-size:13px; }
+  .gdp:hover { background:var(--card2, rgba(255,255,255,.04)); } .gdp.on { border-color:var(--pv, #c9b6ff); background:var(--card2, rgba(255,255,255,.06)); font-weight:700; }
+  .gdp .gdn { margin-left:auto; font-size:11px; color:var(--muted); white-space:nowrap; } .gdp .gdn.done { color:var(--green); } .gdp .gdhere { font-size:10px; font-weight:800; color:var(--gold, #ffd86b); }
+  .gdpart h2 { margin:0; font-size:20px; } .gdsub { color:var(--muted); font-size:13px; margin:2px 0 10px; }
+  .gdbody { display:grid; gap:14px; } @media (min-width:1500px) { .gdbody.side { grid-template-columns:minmax(0,1fr) 360px; align-items:start; } }
+  @media (min-width:1900px) { .gdbody:not(.side) .gdsteps { columns:2 560px; column-gap:14px; } .gdsteps .gdstep { break-inside:avoid; } }
+  .gdaside { display:grid; gap:12px; } .gdaside .gdbox { border:1px solid var(--line); border-radius:12px; padding:10px 12px; } .gdaside h4 { margin:0 0 6px; font-size:13px; }
+  .gdstep { border:1px solid var(--line); border-radius:12px; padding:10px 12px 10px 12px; margin-bottom:10px; scroll-margin-top:70px; }
+  .gdstep.ticked { opacity:.62; } .gdstep.here { border-color:var(--gold, #ffd86b); box-shadow:0 0 0 1px var(--gold, #ffd86b) inset; } .gdstep.flash { animation:gdflash 1.6s ease; }
+  @keyframes gdflash { 0%,40% { box-shadow:0 0 0 3px var(--pv, #c9b6ff); } 100% { box-shadow:none; } }
+  .gdsh { display:flex; align-items:flex-start; gap:10px; } .gdtick { flex:0 0 auto; width:30px; height:30px; border-radius:9px; border:2px solid var(--line); background:none; color:var(--text); font-size:16px; cursor:pointer; line-height:1; }
+  .gdstep.ticked .gdtick { background:var(--green); border-color:var(--green); color:var(--btnt, #120f1a); }
+  .gdst { flex:1; min-width:0; } .gdst b.gdt { font-size:15px; } .gdst .gdhl { font-size:10px; font-weight:800; color:var(--btnt, #120f1a); background:var(--gold, #ffd86b); border-radius:99px; padding:1px 7px; margin-left:6px; vertical-align:2px; }
+  .gdlink { color:var(--muted); font-size:12px; text-decoration:none; margin-left:6px; } .gdwhere { font-size:13px; color:var(--muted); margin:4px 0 0; }
+  .gditems { margin:8px 0 0 40px; display:grid; gap:6px; font-size:14px; line-height:1.45; } @media (max-width:760px) { .gditems { margin-left:0; } }
+  .gi { padding:6px 9px; border-radius:8px; } .gi-do { padding:2px 0; } .gi-do .gin { color:var(--muted); font-weight:700; margin-right:6px; }
+  .gi-pick { background:color-mix(in srgb, var(--gdPick) 14%, transparent); border-left:3px solid var(--gdPick); } .gi-skip { background:color-mix(in srgb, var(--gdSkip) 12%, transparent); border-left:3px solid var(--gdSkip); }
+  .gi-stop { background:color-mix(in srgb, var(--gdStop) 18%, transparent); border:1px solid var(--gdStop); font-weight:700; } .gi-warn { background:color-mix(in srgb, var(--gdWarn) 14%, transparent); border-left:3px solid var(--gdWarn); }
+  .gi-feed { border-left:3px solid var(--gdFeed); } .gi-safe, .gi-coin, .gi-ifsee, .gi-xp { border-left:3px solid var(--line); } .gi-note { color:var(--muted); font-size:13px; padding:2px 0; }
+  .gi-talk { border-left:3px solid var(--line); } .gi-talk.pick { border-left-color:var(--gdPick); } .gi-talk.skip { border-left-color:var(--gdSkip); } .gi-talk .gwho { font-weight:700; margin-right:6px; }
+  .gi-code { display:flex; align-items:center; gap:10px; border:1px dashed var(--line); } .gi-code .gcv { font-size:24px; font-weight:800; letter-spacing:.08em; font-family:ui-monospace, Consolas, monospace; }
+  .gi details summary { cursor:pointer; font-weight:700; } .gi-puzzle { border:1px solid var(--line); } .gi-puzzle .gans { font-size:20px; font-weight:800; margin:4px 0; }
+  .gchk { font-size:10px; font-weight:800; border:1px solid var(--muted); color:var(--muted); border-radius:99px; padding:0 6px; margin-left:6px; vertical-align:1px; } .gsrc { font-size:11px; color:var(--muted); margin-left:6px; }
+  .gdtbl table { font-size:13px; } .gdgoals { margin:0 0 10px; padding-left:18px; font-size:14px; } .gdgoals li { margin:3px 0; } .gdgoals .gok { color:var(--green); font-weight:800; }
+  .gdnoret { background:color-mix(in srgb, var(--gdStop) 14%, transparent); border:1px solid var(--gdStop); border-radius:10px; padding:8px 10px; font-size:14px; margin:6px 0 10px; }
+  /* stream mode: one step at a time, big text */
+  .gdstream { position:fixed; inset:0; z-index:50; background:var(--bg); color:var(--text); display:flex; flex-direction:column; padding:18px clamp(14px, 4vw, 60px); overflow:auto; }
+  .gdstream[hidden] { display:none; } .gdsbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:14px; color:var(--muted); }
+  .gdsbar .gdsx { margin-left:auto; } .gdstream .gdsstep { flex:1; font-size:clamp(20px, 2.4vw, 32px); line-height:1.4; margin:16px 0; max-width:1400px; }
+  .gdstream .gdsstep h3 { font-size:1.3em; margin:0 0 10px; } .gdstream .gditems { margin-left:0; font-size:1em; gap:.5em; } .gdstream .gi-note { font-size:.8em; }
+  .gdsnav { display:flex; gap:12px; } .gdsnav .btn { font-size:20px; padding:14px 22px; flex:1; }
+
   /* Payouts fills the PC screen: no empty space */
   #payouts { --poD:#2fa866; --poE:#9a80e8; --poM:#d9668f; --poO:#bd8f22; --poN:#5e5475; }
   body.light #payouts { --poD:#1d8a4e; --poE:#6a4fd0; --poM:#c2336a; --poO:#a35a00; --poN:#c9c0de; }
@@ -478,6 +525,7 @@
   <button type="button" data-t="date">Debt-free date</button>
   <button type="button" data-t="prog">Progress</button>
   <button type="button" data-t="payouts">Payouts</button>
+  <button type="button" data-t="guides">Guides</button>
   <button type="button" data-t="p27" data-s="2027">2027 Planner</button>
   <button type="button" id="tabMore" aria-expanded="false">More</button>
 </nav>
@@ -686,6 +734,17 @@
   <div class="card pofirm"><h3>By firm / account</h3><div class="scroll" id="poFirm"></div></div>
  </div>
  </div>
+</section>
+
+<section id="guides">
+ <div class="gdgrid">
+  <div class="gdcol">
+   <div class="card vhero gdhead" id="gdHead"><p class="muted">Loading the guide…</p></div>
+   <div class="card gdnav"><label class="f gdpick">Part<select id="gdSel"></select></label><div id="gdParts"></div></div>
+  </div>
+  <div class="card gdpart" id="gdPart"></div>
+ </div>
+ <div class="gdstream" id="gdStream" hidden></div>
 </section>
 
 <section id="p27">

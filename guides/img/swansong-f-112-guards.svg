@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 428 470" width="428" height="470" font-family="Segoe UI, system-ui, sans-serif" role="img" aria-label="11·2 guard takedowns: schematic map, not to scale">
+  <rect width="428" height="470" rx="14" fill="#14111c"/>
+  <text x="16" y="28" fill="#c9b6ff" font-size="17" font-weight="800">11·2 · TAKE OUT THE GUARDS</text>
+  <text x="16" y="46" fill="#b7aecd" font-size="11.5">Schematic, not to scale. Go by the room numbers on screen.</text>
+
+  <!-- maintenance level -->
+  <rect x="12" y="58" width="404" height="150" rx="10" fill="#1e1a2b" stroke="#3a3350"/>
+  <text x="22" y="76" fill="#b7aecd" font-size="11" font-weight="700" letter-spacing=".6">UP TOP · MAINTENANCE LEVEL (you crawl here)</text>
+  <!-- start + tunnels -->
+  <circle cx="44" cy="118" r="18" fill="#c9b6ff"/><text x="44" y="121.5" text-anchor="middle" font-size="9" font-weight="800" fill="#14111c">START</text>
+  <line x1="62" y1="118" x2="205" y2="118" stroke="#6d6390" stroke-width="8" stroke-linecap="round"/>
+  <text x="120" y="108" fill="#f1edf9" font-size="11" text-anchor="middle">tunnel RIGHT →</text>
+  <line x1="44" y1="136" x2="44" y2="188" stroke="#6d6390" stroke-width="8" stroke-linecap="round"/>
+  <text x="54" y="160" fill="#ffd866" font-size="11" font-weight="700">🩸 rat</text>
+  <text x="54" y="174" fill="#b7aecd" font-size="10">end of first</text>
+  <text x="54" y="186" fill="#b7aecd" font-size="10">tunnel LEFT</text>
+  <!-- door + vent room -->
+  <rect x="205" y="90" width="200" height="104" rx="8" fill="#241f35" stroke="#c9b6ff" stroke-dasharray="4 3"/>
+  <text x="215" y="106" fill="#c9b6ff" font-size="10.5" font-weight="700">door on the LEFT (by hatch 14)</text>
+  <rect x="330" y="116" width="62" height="34" rx="6" fill="#ffd866"/><text x="361" y="131" text-anchor="middle" font-size="10" font-weight="800" fill="#14111c">VENT BOX</text><text x="361" y="144" text-anchor="middle" font-size="9" fill="#14111c">AC panel</text>
+  <rect x="222" y="160" width="74" height="24" rx="5" fill="#2e2845" stroke="#6d6390"/><text x="259" y="176" text-anchor="middle" font-size="9.5" fill="#f1edf9">toolbox: card</text>
+  <text x="300" y="176" fill="#b7aecd" font-size="9.5">← around the left</text>
+
+  <!-- hatches row -->
+  <text x="22" y="228" fill="#b7aecd" font-size="11" font-weight="700" letter-spacing=".6">HATCHES (wait ABOVE one, the guard walks in under you)</text>
+  <g font-size="11" font-weight="800" text-anchor="middle">
+    <rect x="22"  y="238" width="86" height="22" rx="5" fill="#3a2d57"/><text x="65"  y="253" fill="#f1edf9">hatch 11</text>
+    <rect x="120" y="238" width="86" height="22" rx="5" fill="#3a2d57"/><text x="163" y="253" fill="#f1edf9">hatch 12</text>
+    <rect x="218" y="238" width="86" height="22" rx="5" fill="#3a2d57"/><text x="261" y="253" fill="#f1edf9">hatch 13</text>
+    <rect x="316" y="238" width="86" height="22" rx="5" fill="#3a2d57"/><text x="359" y="253" fill="#f1edf9">hatch 14</text>
+  </g>
+
+  <!-- office rooms -->
+  <rect x="12" y="268" width="404" height="120" rx="10" fill="#1e1a2b" stroke="#3a3350"/>
+  <g>
+    <rect x="22"  y="278" width="86" height="100" rx="6" fill="#241f35" stroke="#6d6390"/>
+    <rect x="120" y="278" width="86" height="100" rx="6" fill="#241f35" stroke="#6d6390"/>
+    <rect x="218" y="278" width="86" height="100" rx="6" fill="#241f35" stroke="#6d6390"/>
+    <rect x="316" y="278" width="86" height="100" rx="6" fill="#241f35" stroke="#6d6390"/>
+  </g>
+  <g font-size="12" font-weight="800" fill="#c9b6ff" text-anchor="middle">
+    <text x="65" y="296">ROOM 11</text><text x="163" y="296">ROOM 12</text><text x="261" y="296">ROOM 13</text><text x="359" y="296">ROOM 14</text>
+  </g>
+  <!-- order badges -->
+  <g font-weight="800" text-anchor="middle">
+    <circle cx="65" cy="330" r="17" fill="#7fe0a6"/><text x="65" y="336" font-size="17" fill="#14111c">1</text>
+    <circle cx="163" cy="330" r="17" fill="#7fe0a6"/><text x="163" y="336" font-size="17" fill="#14111c">2</text>
+    <circle cx="261" cy="330" r="17" fill="#7fe0a6"/><text x="261" y="336" font-size="17" fill="#14111c">3</text>
+    <circle cx="359" cy="330" r="17" fill="#ff8a8a"/><text x="359" y="336" font-size="17" fill="#14111c">4</text>
+  </g>
+  <g font-size="9.5" fill="#f1edf9" text-anchor="middle">
+    <text x="65" y="362">11 or 12 first</text><text x="163" y="362">then the other</text>
+    <text x="261" y="362">patrol guard</text><text x="261" y="373" fill="#b7aecd">(room with no body)</text>
+    <text x="359" y="362">the agent, LAST</text><text x="359" y="373" fill="#b7aecd">office key by his hand</text>
+  </g>
+
+  <!-- how each one goes -->
+  <rect x="12" y="398" width="404" height="60" rx="10" fill="#2a2240" stroke="#c9b6ff"/>
+  <text x="24" y="418" fill="#ffd866" font-size="12" font-weight="800">EACH ONE:</text>
+  <text x="96" y="418" fill="#f1edf9" font-size="12">① send air to the room on the AC panel</text>
+  <text x="96" y="434" fill="#f1edf9" font-size="12">② go wait ABOVE that room's hatch</text>
+  <text x="96" y="450" fill="#f1edf9" font-size="12">③ guard walks in → prompt → take him (no alarm)</text>
+</svg>

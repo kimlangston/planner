@@ -445,8 +445,15 @@
   .gdrows td { vertical-align:top; padding:6px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; white-space:normal; } .gdrows td * { white-space:normal; } .gdrows .gdwatch { white-space:nowrap; } .gdrows tr:last-child td { border-bottom:0; }
   .gdrows td.num { color:var(--muted); font-weight:700; } .gdrows td.gh { font-weight:800; font-size:13px; } .gdrows .gi { margin:0; } .gdrows .gi-do { display:block; }
   .gdhstart { display:inline-block; margin:0 0 10px; padding:4px 10px; border-radius:10px; border:2px dashed var(--line); font-size:14px; } .ghun { font-size:12px; font-weight:700; margin:2px 0 6px; }
-  .gdnoretlast { margin-top:14px; } .gdwatch { font-weight:700; white-space:nowrap; }
+  .gdnoretlast { margin-top:14px; } .gdwatch { font-weight:700; white-space:nowrap; color:#c9b6ff; text-decoration:underline; } body.light .gdwatch { color:#5a3fc0; }
   @media (max-width:760px) { .gdrows col.c1 { width:22px; } .gdrows col.c3 { width:62px; } .gdrows td { padding:5px 4px; } }
+  /* v16 guide images: fit the step cell, tap → full screen */
+  .gi-img { margin:4px 0; padding:0; } .gdimgbtn { display:block; width:100%; max-width:432px; padding:0; border:2px solid var(--line); border-radius:10px; background:var(--bg); cursor:zoom-in; overflow:hidden; }
+  .gdimgbtn img { display:block; width:100%; height:auto; max-height:420px; object-fit:contain; } .gi-img figcaption { font-size:12px; margin-top:4px; }
+  .gdzoom { position:fixed; inset:0; z-index:70; background:#0b0912; display:flex; flex-direction:column; } .gdzoom[hidden] { display:none; }
+  .gdzbar { display:flex; gap:8px; align-items:center; padding:10px 12px calc(10px + env(safe-area-inset-top, 0px)); color:#fff; } .gdzbar span { flex:1; min-width:0; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .gdzimg { flex:1; min-height:0; overflow:auto; display:flex; align-items:center; justify-content:center; padding:8px; cursor:zoom-out; } .gdzimg img { max-width:100%; max-height:100%; object-fit:contain; background:#fff0; }
+  .gdzoom.big .gdzimg { display:block; } .gdzoom.big .gdzimg img { max-width:none; max-height:none; width:auto; min-width:200%; }
   .gdpart h2 { margin:0; font-size:20px; } .gdsub { color:var(--muted); font-size:13px; margin:2px 0 10px; }
   .gdbody { display:grid; gap:14px; } @media (min-width:1500px) { .gdbody.side { grid-template-columns:minmax(0,1fr) 360px; align-items:start; } }
   @media (min-width:1900px) { .gdbody:not(.side) .gdsteps { columns:2 560px; column-gap:14px; } .gdsteps .gdstep { break-inside:avoid; } }
@@ -768,6 +775,7 @@
  </div>
  <div class="gdstream" id="gdStream" hidden></div>
 <div class="gdtoast" id="gdToast" role="status" hidden></div>
+<div class="gdzoom" id="gdZoom" role="dialog" aria-modal="true" aria-label="Image" hidden></div>
 </section>
 
 <section id="p27">

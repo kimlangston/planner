@@ -1423,6 +1423,7 @@
     const T = (x) => gdInl(x), tail = chk + src;
     switch (it.type) {
       case "do": return `<div class="gi gi-do">${rows ? "" : `<span class="gin">${n}.</span>`}${T(it.text)}${tail}</div>`;
+      case "image": return GD_IMG.test(String(it.src)) ? `<figure class="gi gi-img"><button type="button" class="gdimgbtn" data-gdimg="${esc(it.src)}" data-gdalt="${esc(it.alt || "")}" aria-label="Enlarge: ${esc(it.alt || "image")}"><img src="guides/${esc(it.src)}" alt="${esc(it.alt || "")}" loading="lazy" decoding="async"></button><figcaption>${it.caption ? T(it.caption) + " · " : ""}<span class="muted">Tap to enlarge</span></figcaption></figure>` : "";
       case "watch": return `<div class="gi gi-watch">${gdVid(it)}${it.text ? ` <span class="muted">· ${T(it.text)}</span>` : ""}</div>`;
       case "pick": return `<div class="gi gi-pick">✅ <b>PICK</b> ${T(it.text)}${it.why ? ` <span class="muted">· ${T(it.why)}</span>` : ""}${tail}</div>`;
       case "skip": return `<div class="gi gi-skip">⏭ <b>SKIP</b> ${T(it.text)}${it.why ? `<div class="muted">Why: ${T(it.why)}</div>` : ""}${it.cost ? ` <span class="muted">(${T(it.cost)})</span>` : ""}${tail}</div>`;
@@ -1434,7 +1435,8 @@
       case "ifsee": return `<div class="gi gi-ifsee">If you see <b>${T(it.see)}</b> → ${T(it.do)}${tail}</div>`;
       case "xp": return `<div class="gi gi-xp"><b>+${T(it.amount)} XP</b> ${T(it.text)}${tail}</div>`;
       case "note": return `<div class="gi gi-note">${T(it.text)}${tail}</div>`;
-      case "talk": return `<div class="gi gi-talk ${it.tag === "pick" || it.tag === "skip" ? it.tag : ""}">💬 ${it.text ? T(it.text) : `${it.who && it.who !== "Talk" ? `<span class="gwho">${T(it.who)}:</span>` : ""}${(it.lines || []).map(T).join(" → ")}`}${it.cost ? ` <span class="muted">(${T(it.cost)})</span>` : ""}${tail}</div>`;
+      case "talk": if (rows) return `<div class="gi gi-do gi-talkrow">${it.text ? T(it.text) : `${it.who && it.who !== "Talk" ? `<b>${T(it.who)}:</b> ` : ""}${(it.lines || []).map(T).join(" → ")}`}${tail}</div>`;   // table parts: a talk is a plain row ("PICK, in order: …")
+        return `<div class="gi gi-talk ${it.tag === "pick" || it.tag === "skip" ? it.tag : ""}">💬 ${it.text ? T(it.text) : `${it.who && it.who !== "Talk" ? `<span class="gwho">${T(it.who)}:</span>` : ""}${(it.lines || []).map(T).join(" → ")}`}${it.cost ? ` <span class="muted">(${T(it.cost)})</span>` : ""}${tail}</div>`;
       case "code": return `<div class="gi gi-code"><span class="muted">${T(it.label)}</span><span class="gcv">${T(it.value)}</span><button type="button" class="btn ghost small" data-gdcopy="${esc(String(it.value))}">Copy</button></div>`;
       case "puzzle": return `<div class="gi gi-puzzle"><b>🧩 ${T(it.title)}</b>${it.kind ? ` <span class="muted">· ${T(it.kind)}</span>` : ""}${tail}${(it.clues || []).length ? "<ul>" + it.clues.map((c) => `<li>${T(c)}</li>`).join("") + "</ul>" : ""}${it.hint ? `<details><summary>Hint</summary>${T(it.hint)}</details>` : ""}${it.watch ? `<div style="margin:4px 0">${gdVid(it.watch)}</div>` : ""}<details><summary>Show the answer</summary><div class="gans">${T(it.answer)}</div>${it.detail ? `<div class="muted">${T(it.detail)}</div>` : ""}</details></div>`;
       case "spoiler": return `<div class="gi gi-spoiler"><details><summary>${T(it.title)} (spoiler)</summary>${T(it.text)}</details></div>`;
@@ -1453,7 +1455,7 @@
   const gdItems = (list) => { let n = 0; return (list || []).map((it) => gdItem(it, it.type === "do" ? ++n : n) + (it.hunger ? `<div class="ghun">🩸 Hunger: ${gdInl(it.hunger)}</div>` : "")).join(""); };
   // step-table layout for rewritten parts (part.hungerStart set): one table per step, # | Do this | Hunger
   const gdRowsMode = (p) => p && p.hungerStart != null;
-  const gdRows = (list) => `<table class="gdrows"><colgroup><col class="c1"><col><col class="c3"></colgroup><tr><th>#</th><th>Do this</th><th>Hunger</th></tr>${(list || []).map((it, i) => `<tr><td class="num">${i + 1}</td><td>${gdItem(it, i + 1, true)}</td><td class="gh">${it.hunger ? gdInl(it.hunger) : ""}</td></tr>`).join("")}</table>`;
+  const gdRows = (list) => `<table class="gdrows"><colgroup><col class="c1"><col><col class="c3"></colgroup><tr><th>#</th><th>Do this</th><th>Hunger</th></tr>${(list || []).map((it, i) => it.type === "image" ? `<tr><td class="num">${i + 1}</td><td colspan="2">${gdItem(it, i + 1, true)}</td></tr>` : `<tr><td class="num">${i + 1}</td><td>${gdItem(it, i + 1, true)}</td><td class="gh">${it.hunger ? gdInl(it.hunger) : ""}</td></tr>`).join("")}</table>`;
   function gdStep(s, tk, here, p) {
     const on = tk.has(s.id), h = here && here.s.id === s.id;
     return `<div class="gdstep${on ? " ticked" : ""}${h ? " here" : ""}" id="gd-${esc(s.id)}" data-step="${esc(s.id)}"><div class="gdsh">
@@ -1581,6 +1583,19 @@
     else if (t.dataset.gdcopy != null) { navigator.clipboard && navigator.clipboard.writeText(t.dataset.gdcopy).then(() => { t.textContent = "Copied"; setTimeout(() => (t.textContent = "Copy"), 1200); }, () => {}); }
   });
   // stream mode: one step at a time, big text; Tick & next moves on
+  // v16: tap an image → full screen (fit ↔ actual size; ✕, Esc or a tap outside closes)
+  const GD_IMG = /^img\/[a-z0-9-]{1,40}\.(png|jpg|webp|svg)$/;
+  function gdZoom(src, alt) {
+    if (!GD_IMG.test(String(src))) return; const z = $("gdZoom");
+    z.innerHTML = `<div class="gdzbar"><span>${esc(alt)}</span><button type="button" class="btn ghost small" data-gdz="size">🔍 Actual size</button><button type="button" class="btn small" data-gdz="x" aria-label="Close">✕ Close</button></div><div class="gdzimg"><img src="guides/${esc(src)}" alt="${esc(alt)}"></div>`;
+    z.hidden = false; z.classList.remove("big"); document.body.style.overflow = "hidden"; z.querySelector('[data-gdz="x"]').focus();
+  }
+  function gdZoomClose() { const z = $("gdZoom"); if (z.hidden) return; z.hidden = true; z.innerHTML = ""; if (GD.stream < 0) document.body.style.overflow = ""; }
+  $("gdZoom").addEventListener("click", (e) => { const b = e.target.closest("[data-gdz]"); const z = $("gdZoom");
+    if (b && b.dataset.gdz === "size") { const big = z.classList.toggle("big"); b.textContent = big ? "↙ Fit to screen" : "🔍 Actual size"; return; }
+    if ((b && b.dataset.gdz === "x") || e.target.classList.contains("gdzimg") || e.target === z) gdZoomClose(); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("gdZoom").hidden) { e.stopImmediatePropagation(); gdZoomClose(); } }, true);
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-gdimg]"); if (b) { e.preventDefault(); gdZoom(b.dataset.gdimg, b.dataset.gdalt || ""); } });
   function gdStreamOpen() { const h = gdHere(); GD.stream = h ? GD.flat.indexOf(h) : 0; $("gdStream").hidden = false; document.body.style.overflow = "hidden"; gdStreamDraw(); }
   function gdStreamClose() { GD.stream = -1; $("gdStream").hidden = true; document.body.style.overflow = ""; gdToastDraw(); gdFabCheck(); }
   function gdStreamDraw() {

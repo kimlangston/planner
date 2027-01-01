@@ -445,7 +445,9 @@
   .gdrows td { vertical-align:top; padding:6px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; white-space:normal; } .gdrows td * { white-space:normal; } .gdrows .gdwatch { white-space:nowrap; } .gdrows tr:last-child td { border-bottom:0; }
   .gdrows td.num { color:var(--muted); font-weight:700; } .gdrows td.gh { font-weight:800; font-size:13px; } .gdrows .gi { margin:0; } .gdrows .gi-do { display:block; }
   .gdhstart { display:inline-block; margin:0 0 10px; padding:4px 10px; border-radius:10px; border:2px dashed var(--line); font-size:14px; } .ghun { font-size:12px; font-weight:700; margin:2px 0 6px; }
-  .gdnoretlast { margin-top:14px; } .gdwatch { font-weight:700; white-space:nowrap; color:#c9b6ff; text-decoration:underline; } body.light .gdwatch { color:#5a3fc0; }
+  .gdnoretlast { margin-top:14px; } /* ▶ Watch = Varsity yellow pill, dark text (high contrast in dark + light; never the default blue link) */
+  a.gdwatch, a.gdwatch:visited, a.gdwatch:hover { display:inline-flex; align-items:center; gap:4px; background:#ffd866; color:#14111c; border:2px dashed #14111c; border-radius:999px; padding:3px 12px; font-weight:800; font-size:13px; letter-spacing:.3px; text-transform:uppercase; text-decoration:none; white-space:nowrap; line-height:1.3; }
+  a.gdwatch:focus-visible { outline:3px solid var(--pv, #c9b6ff); outline-offset:2px; }
   @media (max-width:760px) { .gdrows col.c1 { width:22px; } .gdrows col.c3 { width:62px; } .gdrows td { padding:5px 4px; } }
   /* v16 guide images: fit the step cell, tap → full screen */
   .gi-img { margin:4px 0; padding:0; } .gdimgbtn { display:block; width:100%; max-width:432px; padding:0; border:2px solid var(--line); border-radius:10px; background:var(--bg); cursor:zoom-in; overflow:hidden; }
@@ -464,7 +466,7 @@
   .gdsh { display:flex; align-items:flex-start; gap:10px; } .gdtick { flex:0 0 auto; width:30px; height:30px; border-radius:9px; border:2px solid var(--line); background:none; color:var(--text); font-size:16px; cursor:pointer; line-height:1; }
   .gdstep.ticked .gdtick { background:var(--green); border-color:var(--green); color:var(--btnt, #120f1a); }
   .gdst { flex:1; min-width:0; } .gdst b.gdt { font-size:15px; } .gdst .gdhl { font-size:10px; font-weight:800; color:var(--btnt, #120f1a); background:var(--gold, #ffd86b); border-radius:99px; padding:1px 7px; margin-left:6px; vertical-align:2px; }
-  .gdlink { color:var(--muted); font-size:12px; text-decoration:none; margin-left:6px; } .gdwhere { font-size:13px; color:var(--muted); margin:4px 0 0; }
+  a.gdlink, a.gdlink:visited { color:var(--muted); font-size:12px; font-weight:700; text-decoration:none; margin-left:6px; padding:0 4px; border-radius:6px; } a.gdlink:hover { color:var(--text); } .gdwhere { font-size:13px; color:var(--muted); margin:4px 0 0; }
   .gditems { margin:8px 0 0 40px; display:grid; gap:6px; font-size:14px; line-height:1.45; } @media (max-width:760px) { .gditems { margin-left:0; } }
   .gi { padding:6px 9px; border-radius:8px; } .gi-do { padding:2px 0; } .gi-do .gin { color:var(--muted); font-weight:700; margin-right:6px; }
   .gi-pick { background:color-mix(in srgb, var(--gdPick) 14%, transparent); border-left:3px solid var(--gdPick); } .gi-skip { background:color-mix(in srgb, var(--gdSkip) 12%, transparent); border-left:3px solid var(--gdSkip); }

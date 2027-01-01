@@ -93,7 +93,7 @@
     S.savedAt = Math.max(Date.now(), S.savedAt + 1);
     S = clean(DPS.stamp(last, S, S.savedAt)); last = snap(S);
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { say("Not saved in this browser (storage full or blocked).", true); return; }
-    if (PC) { clearTimeout(bkTimer); bkTimer = setTimeout(backup, 500); } else say("Saved on this phone " + ctTime(S.savedAt) + ". Tap Sync to share with your PC.");
+    if (PC) { clearTimeout(bkTimer); bkTimer = setTimeout(backup, 500); } else phoneSay();
   }
   const syncWarn = (j) => { if (j && j.syncError) say("Saved on this PC, but sync was skipped: " + (j.syncError === "SYNC_WOULD_EMPTY" ? "the sync file would have emptied your planner, so your numbers here were kept." : j.syncError === "SYNC_FILE_UNREADABLE" ? "the sync file couldn't be read (still downloading?), nothing changed. Try again in a minute." : j.syncError + "."), true); };
   async function backup() {
@@ -1223,10 +1223,11 @@
       if (!file || file.size > 2 * 1024 * 1024) throw new Error("not a sync file");
       const o = JSON.parse(await file.text());
       if (!o || o.v !== 1 || !["bills", "cats", "spend", "subs"].every((k) => Array.isArray(o[k]))) throw new Error("not a sync file");
-      const m = DPS.merge(S, clean(o)); keep(m.doc); renderAll();
+      const m = DPS.merge(S, clean(o)); keep(m.doc); renderAll(); phoneSay();
       msg("syncMsg", "Opened." + (syncedText(m.report) || " Nothing new.") + " Now tap 2 to save it back.");
     } catch { msg("syncMsg", "That isn't the planner's sync file (debt-planner-sync.json). Nothing changed."); }
   }
+  function phoneSay() { say(hasData(S) ? "Saved on this phone" + (S.savedAt ? " " + ctTime(S.savedAt) : "") + ". Sync on Home shares it with your PC." : "Nothing saved yet. Your numbers stay on this phone; Sync on Home shares them with your PC."); }
   async function syncSave() {
     const file = new File([JSON.stringify(S)], "debt-planner-sync.json", { type: "application/json" });
     try {
@@ -1236,6 +1237,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 5000); msg("syncMsg", "Saved as debt-planner-sync.json. Move it into OneDrive > Debt planner.");
   }
   if (!PC) {
+    $("hPass").after($("syncBar"));   // phone: on Home, right under the day + passage block (the first thing on open)
     $("syncBar").hidden = false;
     $("syncFile").addEventListener("change", (e) => { syncOpen(e.target.files[0]); e.target.value = ""; });
     $("syncSave").addEventListener("click", syncSave);
@@ -1245,5 +1247,5 @@
   patPick(""); showDebtFields(); subFields(); renderAll();
   // the helper's "2027 Planner" button opens 127.0.0.1:8791/#p27: start on that tab (only names of real tabs count)
   { const h = location.hash.slice(1); if ([...document.querySelectorAll("#tabs button")].some((b) => b.dataset.t === h)) { showTab(h); const top = () => window.scrollTo(0, 0); top(); addEventListener("load", () => setTimeout(top, 0), { once: true }); } }   // the browser jumps to #section on load; start at the top
-  if (PC) checkBackup(); else say(hasData(S) ? "Saved on this phone. Tap Sync to share with your PC." : "Nothing saved yet. Your numbers stay on this phone; Sync shares them with your PC.");
+  if (PC) checkBackup(); else phoneSay();
 })();

@@ -435,11 +435,18 @@
   .gdend { display:flex; flex-direction:column; align-items:center; gap:10px; margin:18px 0 4px; padding-top:16px; border-top:2px dashed var(--line); text-align:center; }
   .gdnext { width:100%; max-width:620px; min-height:56px; font-size:18px; } .gdprev { max-width:100%; } .gddone { font-weight:800; font-size:15px; }
   .gdtoast { position:fixed; left:50%; transform:translateX(-50%); bottom:22px; z-index:40; display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:center; max-width:min(760px, calc(100vw - 24px)); background:var(--card); border:2px solid var(--pv, #c9b6ff); border-radius:16px; padding:10px 14px; box-shadow:0 8px 28px rgba(0,0,0,.35); }
-  .gdtoast .btn { min-height:44px; } .gdfab { position:fixed; right:22px; bottom:22px; z-index:39; min-height:48px; box-shadow:0 6px 20px rgba(0,0,0,.35); }
+  .gdtoast .btn { min-height:44px; } .gdherepill { min-height:36px; padding:4px 12px; font-size:13px; white-space:nowrap; } .gdherepill[hidden] { display:none; }
   .gdsnew { background:#f5c518; color:#1a1426; font-weight:800; border-radius:8px; padding:2px 8px; font-size:.8em; }
   @media (max-width:760px) { .gdptop { margin:-14px -12px 0; padding:8px 12px 6px; } .gdpart .gdptop h2.vkeep { font-size:15px; line-height:1.2; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; } .gdstep, #gdPart { scroll-margin-top:66px; }
-    .gdtoast { padding-right:46px; } .gdtoast [data-gdtx] { position:absolute; top:6px; right:6px; } .gdtoast { bottom:calc(84px + env(safe-area-inset-bottom)); width:calc(100vw - 20px); } .gdtoast .btn:not(.small) { flex:1 1 100%; }
-    .gdfab { right:12px; left:12px; bottom:calc(84px + env(safe-area-inset-bottom)); } }
+    .gdtoast { padding-right:46px; } .gdtoast [data-gdtx] { position:absolute; top:6px; right:6px; } .gdtoast { bottom:calc(84px + env(safe-area-inset-bottom)); width:calc(100vw - 20px); } .gdtoast .btn:not(.small) { flex:1 1 100%; } }
+  /* step table: # | Do this | Hunger */
+  table.gdrows { width:100%; table-layout:fixed; border-collapse:collapse; } .gdrows col.c1 { width:30px; } .gdrows col.c3 { width:78px; }
+  .gdrows th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); padding:2px 6px; border-bottom:1px solid var(--line); }
+  .gdrows td { vertical-align:top; padding:6px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; white-space:normal; } .gdrows td * { white-space:normal; } .gdrows .gdwatch { white-space:nowrap; } .gdrows tr:last-child td { border-bottom:0; }
+  .gdrows td.num { color:var(--muted); font-weight:700; } .gdrows td.gh { font-weight:800; font-size:13px; } .gdrows .gi { margin:0; } .gdrows .gi-do { display:block; }
+  .gdhstart { display:inline-block; margin:0 0 10px; padding:4px 10px; border-radius:10px; border:2px dashed var(--line); font-size:14px; } .ghun { font-size:12px; font-weight:700; margin:2px 0 6px; }
+  .gdnoretlast { margin-top:14px; } .gdwatch { font-weight:700; white-space:nowrap; }
+  @media (max-width:760px) { .gdrows col.c1 { width:22px; } .gdrows col.c3 { width:62px; } .gdrows td { padding:5px 4px; } }
   .gdpart h2 { margin:0; font-size:20px; } .gdsub { color:var(--muted); font-size:13px; margin:2px 0 10px; }
   .gdbody { display:grid; gap:14px; } @media (min-width:1500px) { .gdbody.side { grid-template-columns:minmax(0,1fr) 360px; align-items:start; } }
   @media (min-width:1900px) { .gdbody:not(.side) .gdsteps { columns:2 560px; column-gap:14px; } .gdsteps .gdstep { break-inside:avoid; } }
@@ -761,7 +768,6 @@
  </div>
  <div class="gdstream" id="gdStream" hidden></div>
 <div class="gdtoast" id="gdToast" role="status" hidden></div>
-<button type="button" class="btn gdfab" id="gdFab" hidden>▶ Back to YOU ARE HERE</button>
 </section>
 
 <section id="p27">

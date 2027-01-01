@@ -167,14 +167,14 @@
     document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
     document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === t));
     $("tabMenu").value = t;
-    if (t === "guides") gdOpen();
+    if (t === "guides") gdOpen(); else { $("gdFab").hidden = true; $("gdToast").hidden = true; }
   }
   $("tabMenu").innerHTML = [...document.querySelectorAll("#tabs button[data-t]")].map((b) => `<option value="${b.dataset.t}">${esc(b.textContent)}</option>`).join("");
-  $("tabs").addEventListener("click", (e) => { const t = e.target.dataset.t; if (t) { showTab(t); window.scrollTo(0, 0); } });
+  $("tabs").addEventListener("click", (e) => { const t = e.target.dataset.t; if (t) { if (t !== "guides") window.scrollTo(0, 0); showTab(t); } });   // Guides scrolls itself to YOU ARE HERE
   $("tabMore").addEventListener("click", () => { const o = $("tabs").classList.toggle("open"); $("tabMore").setAttribute("aria-expanded", String(o)); });
   // PC: the menu sits under the header in the left column; keep it right under the header whatever the header holds
   { const fit = () => document.body.style.setProperty("--hh", document.querySelector("header").offsetHeight + "px"); new ResizeObserver(fit).observe(document.querySelector("header")); fit(); }
-  $("tabMenu").addEventListener("change", (e) => { showTab(e.target.value); window.scrollTo(0, 0); });
+  $("tabMenu").addEventListener("change", (e) => { if (e.target.value !== "guides") window.scrollTo(0, 0); showTab(e.target.value); });
 
   // ---------- phones: every table reads as stacked cards (no sideways scrolling) ----------
   // Each cell gets its column name (data-label); the first text column is the card title, the first number column its key number,
@@ -1376,11 +1376,12 @@
   const gdTicks = () => new Set(S.gticks.filter((x) => x.g === GD.game).map((x) => x.s));
   const gdLocal = (k, v) => { try { if (v === undefined) return localStorage.getItem("vhq.guide." + GD.game + "." + k); localStorage.setItem("vhq.guide." + GD.game + "." + k, v); } catch { return null; } };   // this device only: last open part
   function gdOpen() {
-    if (GD.data || GD.loading) return renderGuides();
+    if (GD.data) { renderGuides(); return gdJumpHere(); }
+    if (GD.loading) return renderGuides();
     GD.loading = fetch(GUIDES.find((x) => x.game === GD.game).file, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then((d) => { GD.data = d; GD.flat = []; for (const p of d.parts || []) for (const s of p.steps || []) GD.flat.push({ p, s }); GD.err = ""; })
       .catch((e) => { GD.err = "The guide didn't load (" + e.message + "). Reload the page to try again."; })
-      .finally(() => { GD.loading = null; renderGuides(); gdHash(); gdStartLoad(); });
+      .finally(() => { GD.loading = null; renderGuides(); if (!gdHash()) gdJumpHere(); gdStartLoad(); });
     renderGuides();
   }
   // "Start where I am" (PC only): one tap ticks the steps the local progress file marks as played, with a confirm
@@ -1480,32 +1481,74 @@
     const goals = (p.goals || []).length ? `<h4 style="margin:0 0 4px">Goals</h4><ul class="gdgoals">${p.goals.map((g) => { const ok = (g.steps || []).length && g.steps.every((s) => tk.has(s)); return `<li>${ok ? '<span class="gok">✓</span> ' : ""}${gdInl(g.text)}</li>`; }).join("")}</ul>${p.goalsNote ? `<p class="gi-note">${gdInl(p.goalsNote)}</p>` : ""}` : "";
     const hunger = p.hunger ? `<div class="gdbox"><h4>🩸 Hunger</h4><div class="muted">Start: ${gdInl(p.hunger.start)}</div><table><tr><th>Where</th><th class=num>±</th><th class=num>Hunger</th></tr>${(p.hunger.rows || []).map((r) => `<tr><td>${gdInl(r.text)}</td><td class=num>${gdInl(r.delta)}</td><td class=num><b>${gdInl(r.total)}</b></td></tr>`).join("")}</table>${p.hunger.note ? `<p class="gi-note">${gdInl(p.hunger.note)}</p>` : ""}</div>` : "";
     const aside = [p.upgrade ? `<div class="gdbox">${gdUpgrade(p.upgrade)}</div>` : "", hunger, goals ? `<div class="gdbox">${goals}</div>` : ""].filter(Boolean).join("");
-    $("gdPart").innerHTML = `<div class="row" style="align-items:flex-start;gap:10px"><div style="flex:1;min-width:0"><h2 class="vkeep">${gdInl(p.title)}</h2>
-      <div class="gdsub">${p.who ? esc(p.who) + " · " : ""}${b ? a + " of " + b + " steps ticked" : "Read-through (no steps)"}${gnote && gnote.note ? " · " + gdInl(gnote.note) : ""}</div></div>
+    const [pv, nx] = gdNear(p.id), arrow = (q, dir) => q ? `<button type="button" class="btn ghost small gdarrow" data-gdgo="${esc(q.id)}" title="${dir < 0 ? "Previous" : "Next"}: ${esc(q.title)}" aria-label="${dir < 0 ? "Previous" : "Next"} part: ${esc(q.title)}">${dir < 0 ? "←" : "→"}</button>` : `<button type="button" class="btn ghost small gdarrow" disabled aria-hidden="true">${dir < 0 ? "←" : "→"}</button>`;
+    $("gdPart").innerHTML = `<div class="gdptop"><h2 class="vkeep">${gdInl(p.title)}</h2><div class="gdtopbtns">${arrow(pv, -1)}${arrow(nx, 1)}</div></div>
+      <div class="row gdpmeta"><div class="gdsub">${p.who ? esc(p.who) + " · " : ""}${b ? a + " of " + b + " steps ticked" : "Read-through (no steps)"}${gnote && gnote.note ? " · " + gdInl(gnote.note) : ""}</div>
       ${b ? `<button type="button" class="btn ghost small" id="gdPartAll">${a === b ? "Untick this part" : "Tick the whole part"}</button>` : ""}</div>
       ${p.summary ? `<p>${gdInl(p.summary)}</p>` : ""}${p.noReturn ? `<div class="gdnoret">⛔ ${gdInl(p.noReturn.text)}${(p.noReturn.have || []).length ? "<br>Have first: " + p.noReturn.have.map(gdInl).join(" · ") : ""}</div>` : ""}
-      <div class="gdbody${aside ? " side" : ""}"><div>${(p.intro || []).length ? `<div class="gditems" style="margin:0 0 12px">${gdItems(p.intro)}</div>` : ""}<div class="gdsteps">${(p.steps || []).map((s) => gdStep(s, tk, here)).join("")}</div></div>${aside ? `<div class="gdaside">${aside}</div>` : ""}</div>`;
+      <div class="gdbody${aside ? " side" : ""}"><div>${(p.intro || []).length ? `<div class="gditems" style="margin:0 0 12px">${gdItems(p.intro)}</div>` : ""}<div class="gdsteps">${(p.steps || []).map((s) => gdStep(s, tk, here)).join("")}</div></div>${aside ? `<div class="gdaside">${aside}</div>` : ""}</div>
+      <div class="gdend">${b && a === b ? '<div class="gddone">✓ Part done</div>' : b ? `<div class="muted">${b - a} step${b - a === 1 ? "" : "s"} not ticked in this part</div>` : ""}
+        ${nx ? `<button type="button" class="btn gdnext" data-gdgo="${esc(nx.id)}">NEXT: ${gdInl(nx.title)} →</button>` : '<div class="gddone">🎉 End of the guide</div>'}
+        ${pv ? `<button type="button" class="btn ghost small gdprev" data-gdgo="${esc(pv.id)}">← ${gdInl(pv.title)}</button>` : ""}${here && here.p.id !== p.id ? `<button type="button" class="btn ghost small" data-gdhere="1">▶ Back to YOU ARE HERE (${gdInl(here.p.title)})</button>` : ""}</div>`;
     if (GD.stream >= 0) gdStreamDraw();
+    gdToastDraw(); gdFabCheck();
+  }
+  // Part order for NEXT / ←: the list order, playable parts only (reference pages like builds stay in the list, not in the flow)
+  function gdNear(pid) {
+    const ps = GD.data.parts, i = ps.findIndex((x) => x.id === pid), play = (x) => (x.steps || []).length;
+    let pv = null, nx = null; for (let j = i - 1; j >= 0; j--) if (play(ps[j])) { pv = ps[j]; break; }
+    for (let j = i + 1; j < ps.length; j++) if (play(ps[j])) { nx = ps[j]; break; }
+    return [pv, nx];
+  }
+  // "Part done ✓ · Next" prompt after the last tick of a part; floating "Back to YOU ARE HERE" when it's out of view
+  GD.toast = null;
+  function gdToastDraw() {
+    const el = $("gdToast"), p = GD.toast && GD.data && GD.data.parts.find((x) => x.id === GD.toast);
+    const end = GD.part === GD.toast && document.querySelector("#gdPart .gdend"), er = end && end.getBoundingClientRect();   // the part's own NEXT is on screen: no need to cover it
+    if (!p || !$("guides").classList.contains("on") || GD.stream >= 0 || (er && er.top < innerHeight && er.bottom > 0)) { el.hidden = true; return; }
+    const nx = gdNear(p.id)[1], k = p.id + "|" + (nx ? nx.id : "") + "|" + gdTicks().size;
+    if (el.dataset.k !== k || el.hidden) { el.dataset.k = k; el.innerHTML = `<span class="gdtmsg"><b>✓ Part done</b> · ${gdInl(p.title)}</span>${nx ? `<button type="button" class="btn" data-gdgo="${esc(nx.id)}">NEXT: ${gdInl(nx.title)} →</button>` : "<span>🎉 End of the guide</span>"}<button type="button" class="btn ghost small" data-gdtx="1" aria-label="Close">✕</button>`; }   // rebuilt only when it changes (scroll calls this; taps stay safe)
+    el.hidden = false;
+  }
+  function gdFabCheck() {
+    const fab = $("gdFab"), h = GD.data && gdHere(); let show = false;
+    if (h && $("guides").classList.contains("on") && GD.stream < 0 && $("gdToast").hidden) {
+      const el = GD.part === h.p.id && document.getElementById("gd-" + h.s.id), r = el && el.getBoundingClientRect();
+      const end = document.querySelector("#gdPart .gdend"), er = end && end.getBoundingClientRect();
+      show = (!r || r.bottom < 0 || r.top > innerHeight) && !(er && er.top < innerHeight && er.bottom > 0);   // the end of the part has its own buttons
+    }
+    fab.hidden = !show;
+  }
+  addEventListener("scroll", () => { if (GD.data && $("guides").classList.contains("on")) { if (GD.toast) gdToastDraw(); gdFabCheck(); } }, { passive: true });
+  function gdGo(id) { GD.toast = null; gdShowPart(id); }
+  // Opening the tab goes straight to YOU ARE HERE (its part, scrolled to the step), unless a link names a spot.
+  function gdJumpHere() {
+    if (!GD.data || /^#guides\/[a-z0-9-]{1,40}\/[a-z0-9-]{1,40}$/.test(location.hash)) return;
+    const h = gdHere(); if (h) gdShowPart(h.p.id, h.s.id);
   }
   function gdShowPart(id, stepId) {
+    if (id !== GD.toast) GD.toast = null;
     GD.part = id; gdLocal("part", id); renderGuides();
     const el = stepId && document.getElementById("gd-" + stepId);
     if (el) { el.scrollIntoView({ block: "start" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1700); } else $("gdPart").scrollIntoView({ block: "start" });
   }
   function gdTick(stepId, on) {
-    const id = gdId(GD.game, stepId);
+    const id = gdId(GD.game, stepId), p = GD.flat.find((f) => f.s.id === stepId), wasDone = p && p.p.steps.every((s) => gdTicks().has(s.id));
     S.gticks = S.gticks.filter((x) => !(x.g === GD.game && x.s === stepId));
     if (on) S.gticks.push({ id, g: GD.game, s: stepId, t: Date.now() });
     gdLocal("startAdded", "[]");   // a tick by hand after "Start where I am" ends its Undo (so Undo never takes back later ticks)
+    if (on && p && !wasDone && p.p.steps.every((s) => gdTicks().has(s.id))) GD.toast = p.p.id; else if (!on && GD.toast === (p && p.p.id)) GD.toast = null;
     save(); renderGuides();
   }
   function gdHash() {   // #guides/<game>/<part or step id>: opens that exact spot (a link to one step)
     const m = /^#guides(?:\/([a-z0-9-]{1,40})(?:\/([a-z0-9-]{1,40}))?)?$/.exec(location.hash); if (!m) return;
     if (!$("guides").classList.contains("on")) showTab("guides");
-    if (!GD.data || (m[1] && m[1] !== GD.game)) return;
-    const id = m[2]; if (!id) return;
+    if (!GD.data || (m[1] && m[1] !== GD.game)) return false;
+    const id = m[2]; if (!id) return false;
     const part = GD.data.parts.find((p) => p.id === id), hit = GD.flat.find((f) => f.s.id === id);
-    if (part) gdShowPart(part.id); else if (hit) gdShowPart(hit.p.id, hit.s.id);
+    if (part) gdShowPart(part.id); else if (hit) gdShowPart(hit.p.id, hit.s.id); else return false;
+    history.replaceState(null, "", location.pathname + location.search + "#guides");   // link used once: later visits go to YOU ARE HERE again
+    return true;
   }
   addEventListener("hashchange", gdHash);
   $("gdParts").addEventListener("click", (e) => { const b = e.target.closest("[data-gdpart]"); if (b) gdShowPart(b.dataset.gdpart); });
@@ -1520,28 +1563,33 @@
   });
   $("gdPart").addEventListener("click", (e) => {
     const t = e.target.closest("button"); if (!t) return;
+    if (t.dataset.gdgo) return gdGo(t.dataset.gdgo);
+    if (t.dataset.gdhere) return $("gdFab").click();
     if (t.dataset.gdtick) gdTick(t.dataset.gdtick, t.getAttribute("aria-pressed") !== "true");
     else if (t.id === "gdPartAll") { const p = GD.data.parts.find((x) => x.id === GD.part), tk = gdTicks(), allOn = p.steps.every((s) => tk.has(s.id)); const now = Date.now();
       S.gticks = S.gticks.filter((x) => !(x.g === GD.game && p.steps.some((s) => s.id === x.s)));
       if (!allOn) p.steps.forEach((s, i) => S.gticks.push({ id: gdId(GD.game, s.id), g: GD.game, s: s.id, t: now + i }));
-      save(); renderGuides(); }
+      GD.toast = allOn ? null : p.id; save(); renderGuides(); }
     else if (t.dataset.gdcopy != null) { navigator.clipboard && navigator.clipboard.writeText(t.dataset.gdcopy).then(() => { t.textContent = "Copied"; setTimeout(() => (t.textContent = "Copy"), 1200); }, () => {}); }
   });
   // stream mode: one step at a time, big text; Tick & next moves on
   function gdStreamOpen() { const h = gdHere(); GD.stream = h ? GD.flat.indexOf(h) : 0; $("gdStream").hidden = false; document.body.style.overflow = "hidden"; gdStreamDraw(); }
-  function gdStreamClose() { GD.stream = -1; $("gdStream").hidden = true; document.body.style.overflow = ""; }
+  function gdStreamClose() { GD.stream = -1; $("gdStream").hidden = true; document.body.style.overflow = ""; gdToastDraw(); gdFabCheck(); }
   function gdStreamDraw() {
     const f = GD.flat[GD.stream]; if (!f) return gdStreamClose();
-    const tk = gdTicks(), on = tk.has(f.s.id);
-    $("gdStream").innerHTML = `<div class="gdsbar"><b>${gdInl(f.p.title)}</b><span>Step ${GD.stream + 1} of ${GD.flat.length}</span><span>${on ? "✓ ticked" : ""}</span><button type="button" class="btn ghost small gdsx" data-gds="x">✕ Close</button></div>
+    const tk = gdTicks(), on = tk.has(f.s.id), prevF = GD.flat[GD.stream - 1], nextF = GD.flat[GD.stream + 1];
+    const newPart = prevF && prevF.p.id !== f.p.id, lastOfPart = !nextF || nextF.p.id !== f.p.id;
+    $("gdStream").innerHTML = `<div class="gdsbar">${newPart ? '<span class="gdsnew">▶ New part</span>' : ""}<b>${gdInl(f.p.title)}</b><span>Step ${GD.stream + 1} of ${GD.flat.length}</span><span>${on ? "✓ ticked" : ""}</span><button type="button" class="btn ghost small gdsx" data-gds="x">✕ Close</button></div>
       <div class="gdsstep"><h3>${f.s.n != null ? esc(String(f.s.n)) + " · " : ""}${gdInl(f.s.title)}</h3>${f.s.where ? `<p class="gdwhere" style="font-size:.8em">📍 ${gdInl(f.s.where)}</p>` : ""}<div class="gditems">${gdItems(f.s.items)}</div></div>
-      <div class="gdsnav"><button type="button" class="btn ghost" data-gds="b"${GD.stream ? "" : " disabled"}>◀ Back</button><button type="button" class="btn" data-gds="n">${on ? "Next ▶" : "✓ Tick & next ▶"}</button></div>`;
+      <div class="gdsnav"><button type="button" class="btn ghost" data-gds="b"${GD.stream ? "" : " disabled"}>◀ Back</button><button type="button" class="btn" data-gds="n">${lastOfPart && nextF ? (on ? "Next part ▶ " : "✓ Tick & next part ▶ ") + gdInl(nextF.p.title) : on ? "Next ▶" : "✓ Tick & next ▶"}</button></div>`;
     $("gdStream").scrollTop = 0;
   }
   $("gdStream").addEventListener("click", (e) => { const b = e.target.closest("[data-gds]"); if (!b) return; const a = b.dataset.gds;
     if (a === "x") return gdStreamClose(); if (a === "b") { GD.stream = Math.max(0, GD.stream - 1); return gdStreamDraw(); }
-    const f = GD.flat[GD.stream]; if (!gdTicks().has(f.s.id)) { S.gticks.push({ id: gdId(GD.game, f.s.id), g: GD.game, s: f.s.id, t: Date.now() }); save(); }
+    const f = GD.flat[GD.stream]; if (!gdTicks().has(f.s.id)) { S.gticks.push({ id: gdId(GD.game, f.s.id), g: GD.game, s: f.s.id, t: Date.now() }); gdLocal("startAdded", "[]"); save(); }
     if (GD.stream < GD.flat.length - 1) GD.stream++; renderGuides(); gdStreamDraw(); });
+  $("gdToast").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.gdgo) return gdGo(b.dataset.gdgo); GD.toast = null; gdToastDraw(); gdFabCheck(); });
+  $("gdFab").addEventListener("click", () => { const h = gdHere(); if (h) { GD.toast = null; gdShowPart(h.p.id, h.s.id); } });
   addEventListener("keydown", (e) => { if (GD.stream < 0) return; if (e.key === "Escape") gdStreamClose(); else if (e.key === "ArrowRight") $("gdStream").querySelector('[data-gds="n"]').click(); else if (e.key === "ArrowLeft" && GD.stream) { GD.stream--; gdStreamDraw(); } });
 
   function renderAll() { renderBills(); renderPay(); renderCal(); renderSpend(); renderSubs(); renderFirst(); renderDate(); renderProg(); renderPayouts(); renderGuides(); renderP27(); renderHome(); }
@@ -1575,6 +1623,6 @@
   patPick(""); showDebtFields(); subFields(); renderAll();
   // the helper's "2027 Planner" button opens 127.0.0.1:8791/#p27: start on that tab (only names of real tabs count)
   if (/^#guides\//.test(location.hash)) { gdHash(); }
-  { const h = location.hash.slice(1); if ([...document.querySelectorAll("#tabs button")].some((b) => b.dataset.t === h)) { showTab(h); const top = () => window.scrollTo(0, 0); top(); addEventListener("load", () => setTimeout(top, 0), { once: true }); } }   // the browser jumps to #section on load; start at the top
+  { const h = location.hash.slice(1); if ([...document.querySelectorAll("#tabs button")].some((b) => b.dataset.t === h)) { showTab(h); if (h !== "guides") { const top = () => window.scrollTo(0, 0); top(); addEventListener("load", () => setTimeout(top, 0), { once: true }); } else addEventListener("load", () => setTimeout(gdJumpHere, 300), { once: true }); } }   // after the browser's own #guides jump   // the browser jumps to #section on load; start at the top (Guides scrolls itself to YOU ARE HERE)
   if (PC) checkBackup(); else phoneSay();
 })();

@@ -1515,7 +1515,7 @@
     const d = GD.data, tk = gdTicks(), here = gdHere(), done = GD.flat.filter((f) => tk.has(f.s.id)).length, all = GD.flat.length;
     if (!GD.part || !d.parts.some((p) => p.id === GD.part)) { const saved = gdLocal("part"); GD.part = d.parts.some((p) => p.id === saved) ? saved : here ? here.p.id : d.parts[0].id; }
     const gi = GUIDES.find((x) => x.game === GD.game);
-    $("gdHead").innerHTML = gdGames() + `<div class="vhead"><small>Game guide${d.platform ? " · " + esc(d.platform) : ""}</small><span class="vdn">${esc(gi.short)}</span></div>
+    $("gdHead").innerHTML = gdGames() + `<div class="vhead"><small>Game guide${d.platform ? " · " + esc(d.platform) : ""}${d.guideVersion ? " · " + esc(d.guideVersion) : ""}</small><span class="vdn">${esc(gi.short)}</span></div>
       <p class="gdfull">${gdInl(d.title)}</p><p class="gdgoal">${gdInl(d.goal || "")}</p>
       <div class="vbadge"><div class="gdprog"><span class="big">${done}</span><span>of ${all} steps ticked</span></div><div class="gdbar"><i style="width:${all ? Math.round(done / all * 100) : 0}%"></i></div>
       <div style="font-size:12px">${here ? "Next: " + gdInl(here.p.title) : all ? "All done 🎉" : ""}</div></div>
@@ -1687,7 +1687,9 @@
     $("syncBar").hidden = false;
     $("syncFile").addEventListener("change", (e) => { syncOpen(e.target.files[0]); e.target.value = ""; });
     $("syncSave").addEventListener("click", syncSave);
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});   // works offline after the first visit
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {   // works offline after the first visit
+      addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });   // 1/2: look for a new version every time the app comes back, not just on a cold start
+    }).catch(() => {});
   }
 
   patPick(""); showDebtFields(); subFields(); renderAll();

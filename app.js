@@ -1422,12 +1422,29 @@
     if (GD.data) { renderGuides(); return gdJumpHere(); }
     if (GD.loading === GD.game) return renderGuides();
     const g = GD.game; GD.loading = g;   // a switch while loading: the answer is kept for its own game and never shown in the other
-    fetch(GUIDES.find((x) => x.game === g).file, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    fetch(GUIDES.find((x) => x.game === g).file, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then((d) => { const flat = []; for (const p of d.parts || []) for (const s of p.steps || []) flat.push({ p, s }); GD.cache[g] = { data: d, flat }; if (GD.game === g) { GD.data = d; GD.flat = flat; GD.err = ""; } })
       .catch((e) => { if (GD.game === g) GD.err = "The guide didn't load (" + e.message + "). Reload the page to try again."; })
       .finally(() => { if (GD.loading === g) GD.loading = null; if (GD.game !== g) return; renderGuides(); if (!gdHash()) gdJumpHere(); gdStartLoad(); });
     renderGuides();
   }
+  // 1/2: the app stays open in memory on the phone, so a guide loaded once never reloaded (she tapped away and back, still h1.8).
+  // Each time the app comes back to the screen (max once a minute), fetch the open guides again; a new version swaps in quietly
+  // and keeps her open part. Ticks are her own data, never touched. No signal = keep what's shown.
+  let gdLastFresh = 0;
+  function gdFreshen() {
+    const games = Object.keys(GD.cache); if (!games.length || Date.now() - gdLastFresh < 60000) return; gdLastFresh = Date.now();   // nothing loaded yet = nothing to refresh (and no wait started)
+    for (const g of games) {
+      const gi = GUIDES.find((x) => x.game === g); if (!gi) continue;
+      fetch(gi.file, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+        const old = GD.cache[g]; if (!d || !Array.isArray(d.parts) || !d.parts.length || (old && old.data.guideVersion === d.guideVersion)) return;
+        const flat = []; for (const p of d.parts) for (const s of p.steps || []) flat.push({ p, s }); GD.cache[g] = { data: d, flat };
+        if (GD.game === g) { GD.data = d; GD.flat = flat; GD.err = ""; renderGuides(); }
+      }).catch(() => {});
+    }
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) gdFreshen(); });
+  addEventListener("pageshow", (e) => { if (e.persisted) gdFreshen(); });
   // "Start where I am" (PC only): one tap ticks the steps the local progress file marks as played, with a confirm
   // line first and an Undo that takes back exactly those ticks. The phone has no server, so it never sees this.
   GD.start = null; GD.confirm = false;
@@ -1688,7 +1705,7 @@
     $("syncFile").addEventListener("change", (e) => { syncOpen(e.target.files[0]); e.target.value = ""; });
     $("syncSave").addEventListener("click", syncSave);
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {   // works offline after the first visit
-      addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });   // 1/2: look for a new version every time the app comes back, not just on a cold start
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });   // 1/2: look for a new version every time the app comes back, not just on a cold start
     }).catch(() => {});
   }
 

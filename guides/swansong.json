@@ -2,7 +2,7 @@
  "v": 1,
  "game": "swansong",
  "title": "Vampire: The Masquerade – Swansong",
- "guideVersion": "v13.91",
+ "guideVersion": "v13.92",
  "platform": "PC",
  "updated": "2027-01-02",
  "goal": "Good ending: the most positive outcome for the characters.",
@@ -6022,6 +6022,12 @@
        "src": "img/swansong-f-102-route.svg",
        "alt": "10·2 route map: start at the shelves, left and down the stairs, left of the first lift, control room button, hide in the cubby, through the gate between the cart and crates, breaker lever in the tech room, back to the L-4 door",
        "caption": "Schematic, not to scale. Steps 1 and 2 on one map."
+      },
+      {
+       "type": "watch",
+       "url": "https://www.youtube.com/watch?v=kZGxt_KOmW8&t=42120s",
+       "label": "▶ Watch it (11:42)",
+       "text": "the video's 10·2 runs to: the chase, the breaker, then L-4."
       },
       {
        "type": "do",

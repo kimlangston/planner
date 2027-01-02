@@ -1423,7 +1423,7 @@
     if (GD.loading === GD.game) return renderGuides();
     const g = GD.game; GD.loading = g;   // a switch while loading: the answer is kept for its own game and never shown in the other
     fetch(GUIDES.find((x) => x.game === g).file, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then((d) => { const flat = []; for (const p of d.parts || []) for (const s of p.steps || []) flat.push({ p, s }); GD.cache[g] = { data: d, flat }; if (GD.game === g) { GD.data = d; GD.flat = flat; GD.err = ""; } })
+      .then((d) => { const flat = []; for (const p of d.parts || []) for (const s of p.steps || []) flat.push({ p, s }); GD.cache[g] = { data: d, flat }; gdSplitTicks(g, d); if (GD.game === g) { GD.data = d; GD.flat = flat; GD.err = ""; } })
       .catch((e) => { if (GD.game === g) GD.err = "The guide didn't load (" + e.message + "). Reload the page to try again."; })
       .finally(() => { if (GD.loading === g) GD.loading = null; if (GD.game !== g) return; renderGuides(); if (!gdHash()) gdJumpHere(); gdStartLoad(); });
     renderGuides();
@@ -1431,6 +1431,27 @@
   // 1/2: the app stays open in memory on the phone, so a guide loaded once never reloaded (she tapped away and back, still h1.8).
   // Each time the app comes back to the screen (max once a minute), fetch the open guides again; a new version swaps in quietly
   // and keeps her open part. Ticks are her own data, never touched. No signal = keep what's shown.
+  // 1/2 her ask "I like the individual ticks not the one single one": Harmony h1.24 made every row its own step. Each chapter's
+  // old single step id (<part>-1) is now only its FIRST row, so a chapter she ticked as a whole would show just row 1.
+  // One time per device: a chapter whose row 1 was ticked BEFORE the split (tick time < GD_SPLIT_AT) and whose other rows
+  // are all unticked gets every row ticked, stamped with that chapter's old tick time (Devon 1/2: YOU ARE HERE follows the
+  // newest tick, so new times would pull her out of her replay). Only adds ticks, never removes one; later ticks are hers.
+  const GD_SPLIT = { harmony: 1 }, GD_SPLIT_SKIP = new Set(["h-a2-c1"]), GD_SPLIT_AT = 1798901040000;   // 1/2 8:44 AM CT: the split guide (h1.26) went live on the PC; ticks before this are whole-chapter ticks
+  function gdSplitTicks(g, d) {
+    if (!GD_SPLIT[g] || !d || !Array.isArray(d.parts)) return;
+    const key = "vhq.guide." + g + ".split" + GD_SPLIT[g]; try { if (localStorage.getItem(key)) return; } catch { return; }
+    const mine = new Map(S.gticks.filter((x) => x.g === g).map((x) => [x.s, x])); const add = [];
+    if (!mine.size) return;   // no ticks for this game yet (or this device's copy isn't loaded): try again next load, don't mark done
+    for (const p of d.parts) {
+      const st = p.steps || []; if (st.length < 2 || st[0].id !== p.id + "-1" || GD_SPLIT_SKIP.has(p.id)) continue;   // Act 2 Ch.1 = her restart route (replaying it): never auto-ticked
+      const first = mine.get(st[0].id); if (!first || !(first.t < GD_SPLIT_AT)) continue;
+      if (st.slice(1).some((x) => mine.has(x.id))) continue;
+      st.slice(1).forEach((x, i) => add.push({ sid: x.id, t: first.t + i + 1 }));   // the chapter's OLD time: stays older than the split and than her later ticks, so YOU ARE HERE doesn't jump
+    }
+    add.forEach((a) => S.gticks.push({ id: gdId(g, a.sid), g, s: a.sid, t: a.t }));
+    try { localStorage.setItem(key, "1"); } catch {}
+    if (add.length) save();
+  }
   let gdLastFresh = 0;
   function gdFreshen() {
     const games = Object.keys(GD.cache); if (!games.length || Date.now() - gdLastFresh < 60000) return; gdLastFresh = Date.now();   // nothing loaded yet = nothing to refresh (and no wait started)
@@ -1438,7 +1459,7 @@
       const gi = GUIDES.find((x) => x.game === g); if (!gi) continue;
       fetch(gi.file, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
         const old = GD.cache[g]; if (!d || !Array.isArray(d.parts) || !d.parts.length || (old && old.data.guideVersion === d.guideVersion)) return;
-        const flat = []; for (const p of d.parts) for (const s of p.steps || []) flat.push({ p, s }); GD.cache[g] = { data: d, flat };
+        const flat = []; for (const p of d.parts) for (const s of p.steps || []) flat.push({ p, s }); GD.cache[g] = { data: d, flat }; gdSplitTicks(g, d);
         if (GD.game === g) { GD.data = d; GD.flat = flat; GD.err = ""; renderGuides(); }
       }).catch(() => {});
     }
@@ -1527,6 +1548,7 @@
   }
   function renderGuides() {
     if (!$("guides").classList.contains("on") && !GD.data) return;
+    if (GD.data) gdSplitTicks(GD.game, GD.data);   // her ticks can arrive after the guide (phone storage / PC backup): try again on each draw until done once
     if (GD.err) { $("gdHead").innerHTML = gdGames() + `<p class="bad">${esc(GD.err)}</p>`; return; }
     if (!GD.data) { $("gdHead").innerHTML = gdGames() + '<p class="muted">Loading the guide…</p>'; return; }
     const d = GD.data, tk = gdTicks(), here = gdHere(), done = GD.flat.filter((f) => tk.has(f.s.id)).length, all = GD.flat.length;
@@ -1554,7 +1576,7 @@
     const [pv, nx] = gdNear(p.id), arrow = (q, dir) => q ? `<button type="button" class="btn ghost small gdarrow" data-gdgo="${esc(q.id)}" title="${dir < 0 ? "Previous" : "Next"}: ${esc(q.title)}" aria-label="${dir < 0 ? "Previous" : "Next"} part: ${esc(q.title)}">${dir < 0 ? "←" : "→"}</button>` : `<button type="button" class="btn ghost small gdarrow" disabled aria-hidden="true">${dir < 0 ? "←" : "→"}</button>`;
     $("gdPart").innerHTML = `<div class="gdptop"><h2 class="vkeep">${gdInl(p.title)}</h2><div class="gdtopbtns"><button type="button" class="btn gdherepill" id="gdHerePill" hidden title="Back to YOU ARE HERE">▶ HERE</button>${arrow(pv, -1)}${arrow(nx, 1)}</div></div>
       <div class="row gdpmeta"><div class="gdsub">${p.who ? esc(p.who) + " · " : ""}${b ? a + " of " + b + " steps ticked" : "Read-through (no steps)"}${gnote && gnote.note ? " · " + gdInl(gnote.note) : ""}</div>
-      ${b ? `<button type="button" class="btn ghost small" id="gdPartAll">${a === b ? "Untick this part" : "Tick the whole part"}</button>` : ""}</div>
+      ${b ? `<button type="button" class="btn small${a === b ? " ghost" : ""}" id="gdPartAll" title="${a === b ? "Untick every step in this part" : "Tick every step in this part (each row keeps its own tick too)"}">${a === b ? "Untick all" : "✓ Tick all"}</button>` : ""}</div>
       ${p.hungerStart != null ? `<div class="gdhstart">${gdTrack() === "Hunger" ? `🩸 Starting Hunger: <b>${gdInl(p.hungerStart)}</b>` : gdInl(p.hungerStart)}</div>` : ""}${p.summary ? `<p>${gdInl(p.summary)}</p>` : ""}${p.noReturn && !gdRowsMode(p) ? `<div class="gdnoret">⛔ ${gdInl(p.noReturn.text)}${(p.noReturn.have || []).length ? "<br>Have first: " + p.noReturn.have.map(gdInl).join(" · ") : ""}</div>` : ""}
       <div class="gdbody${aside ? " side" : ""}"><div>${(p.intro || []).length ? `<div class="gditems" style="margin:0 0 12px">${gdItems(p.intro)}</div>` : ""}<div class="gdsteps">${(p.steps || []).map((s) => gdStep(s, tk, here, p)).join("")}</div>${p.noReturn && gdRowsMode(p) ? `<div class="gdnoret gdnoretlast">⛔ ${gdInl(p.noReturn.text)}${(p.noReturn.have || []).length ? "<br>Have first: " + p.noReturn.have.map(gdInl).join(" · ") : ""}</div>` : ""}</div>${aside ? `<div class="gdaside">${aside}</div>` : ""}</div>
       <div class="gdend">${b && a === b ? '<div class="gddone">✓ Part done</div>' : b ? `<div class="muted">${b - a} step${b - a === 1 ? "" : "s"} not ticked in this part</div>` : ""}

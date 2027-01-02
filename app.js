@@ -1398,8 +1398,21 @@
   { const mq = matchMedia("(min-width:761px)"); if (mq.matches) $("poSplit").open = true; }
 
   // ---------- Guides (game walkthroughs; content = one JSON per game, read only) ----------
-  const GUIDES = [{ game: "swansong", file: "guides/swansong.json", short: "SWANSONG" }];
-  const GD = { game: GUIDES[0].game, data: null, err: "", loading: null, part: null, flat: [], stream: -1 };
+  // 1/2: more than one game. The switch at the top remembers the last game on this device; each game keeps its own ticks (g = game id).
+  const GUIDES = [{ game: "harmony", file: "guides/harmony.json", short: "HARMONY" }, { game: "swansong", file: "guides/swansong.json", short: "SWANSONG" }];
+  const gdLastGame = (() => { try { return localStorage.getItem("vhq.guide.game"); } catch { return null; } })();
+  const GD = { game: GUIDES.some((x) => x.game === gdLastGame) ? gdLastGame : GUIDES[0].game, data: null, err: "", loading: null, part: null, flat: [], stream: -1, cache: {} };
+  // third column of the step tables: the guide's own tracker (trackLabel, e.g. "Crystals"); no label = Hunger (Swansong)
+  const gdTrack = () => (GD.data && typeof GD.data.trackLabel === "string" && GD.data.trackLabel.trim() ? GD.data.trackLabel.trim().slice(0, 20) : "Hunger");
+  const gdTrackIcon = () => (gdTrack() === "Hunger" ? "🩸 " : "");
+  const gdGames = () => GUIDES.length > 1 ? `<div class="gdgames" role="group" aria-label="Game">${GUIDES.map((x) => `<button type="button" class="btn small${x.game === GD.game ? "" : " ghost"}" data-gdgame="${esc(x.game)}" aria-pressed="${x.game === GD.game}">${esc(x.short)}</button>`).join("")}</div>` : "";
+  function gdSwitch(g) {
+    if (g === GD.game || !GUIDES.some((x) => x.game === g)) return;
+    if (GD.stream >= 0) gdStreamClose(); gdZoomClose();
+    GD.game = g; try { localStorage.setItem("vhq.guide.game", g); } catch {}
+    const c = GD.cache[g]; GD.data = c ? c.data : null; GD.flat = c ? c.flat : []; GD.err = ""; GD.part = null; GD.start = null; GD.confirm = false; GD.toast = null;
+    gdOpen(); if (GD.data) gdStartLoad();
+  }
   const gdId = (g, s) => { const x = g + "|" + s; let h = 0x811c9dc5, h2 = 5381; for (let i = 0; i < x.length; i++) { h ^= x.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; h2 = (Math.imul(h2, 33) + x.charCodeAt(i)) >>> 0; }
     return ("gt" + h.toString(36) + h2.toString(36)).slice(0, 24); };
   const gdInl = (t) => esc(String(t ?? "")).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
@@ -1407,20 +1420,21 @@
   const gdLocal = (k, v) => { try { if (v === undefined) return localStorage.getItem("vhq.guide." + GD.game + "." + k); localStorage.setItem("vhq.guide." + GD.game + "." + k, v); } catch { return null; } };   // this device only: last open part
   function gdOpen() {
     if (GD.data) { renderGuides(); return gdJumpHere(); }
-    if (GD.loading) return renderGuides();
-    GD.loading = fetch(GUIDES.find((x) => x.game === GD.game).file, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then((d) => { GD.data = d; GD.flat = []; for (const p of d.parts || []) for (const s of p.steps || []) GD.flat.push({ p, s }); GD.err = ""; })
-      .catch((e) => { GD.err = "The guide didn't load (" + e.message + "). Reload the page to try again."; })
-      .finally(() => { GD.loading = null; renderGuides(); if (!gdHash()) gdJumpHere(); gdStartLoad(); });
+    if (GD.loading === GD.game) return renderGuides();
+    const g = GD.game; GD.loading = g;   // a switch while loading: the answer is kept for its own game and never shown in the other
+    fetch(GUIDES.find((x) => x.game === g).file, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then((d) => { const flat = []; for (const p of d.parts || []) for (const s of p.steps || []) flat.push({ p, s }); GD.cache[g] = { data: d, flat }; if (GD.game === g) { GD.data = d; GD.flat = flat; GD.err = ""; } })
+      .catch((e) => { if (GD.game === g) GD.err = "The guide didn't load (" + e.message + "). Reload the page to try again."; })
+      .finally(() => { if (GD.loading === g) GD.loading = null; if (GD.game !== g) return; renderGuides(); if (!gdHash()) gdJumpHere(); gdStartLoad(); });
     renderGuides();
   }
   // "Start where I am" (PC only): one tap ticks the steps the local progress file marks as played, with a confirm
   // line first and an Undo that takes back exactly those ticks. The phone has no server, so it never sees this.
   GD.start = null; GD.confirm = false;
   function gdStartLoad() {
-    if (!PC || !GD.data) return;
-    fetch("/api/guide-start?g=" + GD.game, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((p) => {
-      if (!p) return; const parts = new Set(p.doneParts || []), steps = new Set(p.doneSteps || []);
+    if (!PC || !GD.data) return; const g = GD.game;
+    fetch("/api/guide-start?g=" + g, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((p) => {
+      if (!p || GD.game !== g) return; const parts = new Set(p.doneParts || []), steps = new Set(p.doneSteps || []);
       const ids = GD.flat.filter((f) => parts.has(f.p.id) || steps.has(f.s.id)).map((f) => f.s.id), here = GD.data.parts.find((x) => x.id === p.youAreHere);
       GD.start = ids.length ? { ids, here } : null; renderGuides();
     }).catch(() => {});
@@ -1482,10 +1496,10 @@
       (u.bank != null ? `<div>Bank: <b>${gdInl(u.bank)}</b></div>` : "") + ((u.skip || []).length ? u.skip.map((x) => `<div class="gi gi-skip">⏭ ${gdInl(x.text)}${x.why ? " · " + gdInl(x.why) : ""}</div>`).join("") : "") +
       (u.note ? `<p class="gi-note" style="margin:6px 0 0">${gdInl(u.note)}</p>` : "");
   }
-  const gdItems = (list) => { let n = 0; return (list || []).map((it) => gdItem(it, it.type === "do" ? ++n : n) + (it.hunger ? `<div class="ghun">🩸 Hunger: ${gdInl(it.hunger)}</div>` : "")).join(""); };
+  const gdItems = (list) => { let n = 0; return (list || []).map((it) => gdItem(it, it.type === "do" ? ++n : n) + (it.hunger ? `<div class="ghun">${gdTrackIcon()}${esc(gdTrack())}: ${gdInl(it.hunger)}</div>` : "")).join(""); };
   // step-table layout for rewritten parts (part.hungerStart set): one table per step, # | Do this | Hunger
   const gdRowsMode = (p) => p && p.hungerStart != null;
-  const gdRows = (list) => `<table class="gdrows"><colgroup><col class="c1"><col><col class="c3"></colgroup><tr><th>#</th><th>Do this</th><th>Hunger</th></tr>${(list || []).map((it, i) => it.type === "image" ? `<tr><td class="num">${i + 1}</td><td colspan="2">${gdItem(it, i + 1, true)}</td></tr>` : `<tr><td class="num">${i + 1}</td><td>${gdItem(it, i + 1, true)}</td><td class="gh">${it.hunger ? gdInl(it.hunger) : ""}</td></tr>`).join("")}</table>`;
+  const gdRows = (list) => `<table class="gdrows"><colgroup><col class="c1"><col><col class="c3"></colgroup><tr><th>#</th><th>Do this</th><th>${esc(gdTrack())}</th></tr>${(list || []).map((it, i) => it.type === "image" ? `<tr><td class="num">${i + 1}</td><td colspan="2">${gdItem(it, i + 1, true)}</td></tr>` : `<tr><td class="num">${i + 1}</td><td>${gdItem(it, i + 1, true)}</td><td class="gh">${it.hunger ? gdInl(it.hunger) : ""}</td></tr>`).join("")}</table>`;
   function gdStep(s, tk, here, p) {
     const on = tk.has(s.id), h = here && here.s.id === s.id;
     return `<div class="gdstep${on ? " ticked" : ""}${h ? " here" : ""}" id="gd-${esc(s.id)}" data-step="${esc(s.id)}"><div class="gdsh">
@@ -1496,12 +1510,12 @@
   }
   function renderGuides() {
     if (!$("guides").classList.contains("on") && !GD.data) return;
-    if (GD.err) { $("gdHead").innerHTML = `<p class="bad">${esc(GD.err)}</p>`; return; }
-    if (!GD.data) { $("gdHead").innerHTML = '<p class="muted">Loading the guide…</p>'; return; }
+    if (GD.err) { $("gdHead").innerHTML = gdGames() + `<p class="bad">${esc(GD.err)}</p>`; return; }
+    if (!GD.data) { $("gdHead").innerHTML = gdGames() + '<p class="muted">Loading the guide…</p>'; return; }
     const d = GD.data, tk = gdTicks(), here = gdHere(), done = GD.flat.filter((f) => tk.has(f.s.id)).length, all = GD.flat.length;
     if (!GD.part || !d.parts.some((p) => p.id === GD.part)) { const saved = gdLocal("part"); GD.part = d.parts.some((p) => p.id === saved) ? saved : here ? here.p.id : d.parts[0].id; }
     const gi = GUIDES.find((x) => x.game === GD.game);
-    $("gdHead").innerHTML = `<div class="vhead"><small>Game guide${d.platform ? " · " + esc(d.platform) : ""}</small><span class="vdn">${esc(gi.short)}</span></div>
+    $("gdHead").innerHTML = gdGames() + `<div class="vhead"><small>Game guide${d.platform ? " · " + esc(d.platform) : ""}</small><span class="vdn">${esc(gi.short)}</span></div>
       <p class="gdfull">${gdInl(d.title)}</p><p class="gdgoal">${gdInl(d.goal || "")}</p>
       <div class="vbadge"><div class="gdprog"><span class="big">${done}</span><span>of ${all} steps ticked</span></div><div class="gdbar"><i style="width:${all ? Math.round(done / all * 100) : 0}%"></i></div>
       <div style="font-size:12px">${here ? "Next: " + gdInl(here.p.title) : all ? "All done 🎉" : ""}</div></div>
@@ -1524,7 +1538,7 @@
     $("gdPart").innerHTML = `<div class="gdptop"><h2 class="vkeep">${gdInl(p.title)}</h2><div class="gdtopbtns"><button type="button" class="btn gdherepill" id="gdHerePill" hidden title="Back to YOU ARE HERE">▶ HERE</button>${arrow(pv, -1)}${arrow(nx, 1)}</div></div>
       <div class="row gdpmeta"><div class="gdsub">${p.who ? esc(p.who) + " · " : ""}${b ? a + " of " + b + " steps ticked" : "Read-through (no steps)"}${gnote && gnote.note ? " · " + gdInl(gnote.note) : ""}</div>
       ${b ? `<button type="button" class="btn ghost small" id="gdPartAll">${a === b ? "Untick this part" : "Tick the whole part"}</button>` : ""}</div>
-      ${p.hungerStart != null ? `<div class="gdhstart">🩸 Starting Hunger: <b>${gdInl(p.hungerStart)}</b></div>` : ""}${p.summary ? `<p>${gdInl(p.summary)}</p>` : ""}${p.noReturn && !gdRowsMode(p) ? `<div class="gdnoret">⛔ ${gdInl(p.noReturn.text)}${(p.noReturn.have || []).length ? "<br>Have first: " + p.noReturn.have.map(gdInl).join(" · ") : ""}</div>` : ""}
+      ${p.hungerStart != null ? `<div class="gdhstart">${gdTrack() === "Hunger" ? `🩸 Starting Hunger: <b>${gdInl(p.hungerStart)}</b>` : gdInl(p.hungerStart)}</div>` : ""}${p.summary ? `<p>${gdInl(p.summary)}</p>` : ""}${p.noReturn && !gdRowsMode(p) ? `<div class="gdnoret">⛔ ${gdInl(p.noReturn.text)}${(p.noReturn.have || []).length ? "<br>Have first: " + p.noReturn.have.map(gdInl).join(" · ") : ""}</div>` : ""}
       <div class="gdbody${aside ? " side" : ""}"><div>${(p.intro || []).length ? `<div class="gditems" style="margin:0 0 12px">${gdItems(p.intro)}</div>` : ""}<div class="gdsteps">${(p.steps || []).map((s) => gdStep(s, tk, here, p)).join("")}</div>${p.noReturn && gdRowsMode(p) ? `<div class="gdnoret gdnoretlast">⛔ ${gdInl(p.noReturn.text)}${(p.noReturn.have || []).length ? "<br>Have first: " + p.noReturn.have.map(gdInl).join(" · ") : ""}</div>` : ""}</div>${aside ? `<div class="gdaside">${aside}</div>` : ""}</div>
       <div class="gdend">${b && a === b ? '<div class="gddone">✓ Part done</div>' : b ? `<div class="muted">${b - a} step${b - a === 1 ? "" : "s"} not ticked in this part</div>` : ""}
         ${nx ? `<button type="button" class="btn gdnext" data-gdgo="${esc(nx.id)}">NEXT: ${gdInl(nx.title)} →</button>` : '<div class="gddone">🎉 End of the guide</div>'}
@@ -1583,7 +1597,8 @@
   function gdHash() {   // #guides/<game>/<part or step id>: opens that exact spot (a link to one step)
     const m = /^#guides(?:\/([a-z0-9-]{1,40})(?:\/([a-z0-9-]{1,40}))?)?$/.exec(location.hash); if (!m) return;
     if (!$("guides").classList.contains("on")) showTab("guides");
-    if (!GD.data || (m[1] && m[1] !== GD.game)) return false;
+    if (m[1] && m[1] !== GD.game) { if (!GUIDES.some((x) => x.game === m[1])) return false; gdSwitch(m[1]); }   // a link into the other game switches to it
+    if (!GD.data) return false;
     const id = m[2]; if (!id) return false;
     const part = GD.data.parts.find((p) => p.id === id), hit = GD.flat.find((f) => f.s.id === id);
     if (part) gdShowPart(part.id); else if (hit) gdShowPart(hit.p.id, hit.s.id); else return false;
@@ -1594,6 +1609,7 @@
   $("gdParts").addEventListener("click", (e) => { const b = e.target.closest("[data-gdpart]"); if (b) gdShowPart(b.dataset.gdpart); });
   $("gdSel").addEventListener("change", (e) => gdShowPart(e.target.value));
   $("gdHead").addEventListener("click", (e) => {
+    { const gb = e.target.closest("[data-gdgame]"); if (gb) return gdSwitch(gb.dataset.gdgame); }
     if (e.target.id === "gdGoHere") { const h = gdHere(); if (h) gdShowPart(h.p.id, h.s.id); }
     if (e.target.id === "gdStreamBtn") gdStreamOpen();
     if (e.target.id === "gdStart") { GD.confirm = true; renderGuides(); }

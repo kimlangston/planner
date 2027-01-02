@@ -1164,8 +1164,38 @@
     else if (b.dataset.tm === "reset") tmReset();
   });
 
+  // ---------- Home: red news (1/1). Shown only: never in S or the saved numbers. PC = /api/news (the shared red news list).
+  // Phone = the copy the PC put in the sync file, kept from the last Sync (this device only).
+  const NEWS_KEY = "vhq.news";
+  let NW = null; if (!PC) { try { NW = L.shapeNews(JSON.parse(localStorage.getItem(NEWS_KEY) || "null")); } catch {} }
+  async function loadNews() { if (!PC) return; try { const j = await (await fetch("/api/news", { cache: "no-store" })).json(); NW = j && j.ok ? L.shapeNews(j) : null; } catch { NW = null; } renderNews(); }
+  let nwOpen = false;   // PC: the week list folds under the one-row bar (phone: always open)
+  function renderNews() {
+    const els = [$("hNews"), $("navNews")].filter(Boolean); if (!els.length) return; const el = { set innerHTML(h) { els.forEach((x) => { x.innerHTML = h; }); } };
+    const now = Date.now(), today = L.toYmd(todayCT()), dl = (ymd) => { const d = L.parseYmd(ymd); return d.toLocaleDateString("en-US", { weekday: "short" }) + " " + (d.getMonth() + 1) + "/" + d.getDate(); };
+    const head = '<h3>🔴 Red news <span class="muted">· USD · CT</span></h3>';
+    if (!NW) { el.innerHTML = '<div class="hnbar">' + head + `<span class="hsub">${PC ? "The red news list didn't load. It comes back by itself once the list is there." : "Tap Sync on Home to bring this week's red news from your PC."}</span></div>`; return; }
+    const gone = (e) => e.at < now - 5 * 6e4, ev = NW.events.filter((e) => e.date >= today), nx = ev.find((e) => !gone(e)), fcs = (e) => [e.forecast && "f " + e.forecast, e.previous && "p " + e.previous].filter(Boolean).join(" · ");
+    const cd = (e) => { const m = Math.round((e.at - now) / 6e4); if (m <= 0) return "Now"; if (m < 60) return "in " + m + "m"; if (m < 1440) return "in " + Math.floor(m / 60) + "h " + (m % 60) + "m"; return "in " + Math.floor(m / 1440) + "d " + Math.floor((m % 1440) / 60) + "h"; };
+    const row = (e, d) => `<div class="hnr${gone(e) ? " out" : ""}"><span class="d">${esc(d)}</span><span class="n" title="${esc(e.title)}">${esc(e.title)}</span><span class="a">${esc(fcs(e))}</span></div>`;
+    const tday = ev.filter((e) => e.date === today), rest = ev.filter((e) => e.date > today);
+    const next = nx ? `<span class="hncd">${cd(nx)}</span><span class="hnt">${esc(nx.title)}</span><span class="hsub">${esc(dl(nx.date))} · ${esc(nx.timeCT)} CT${fcs(nx) ? " · " + esc(fcs(nx)) : ""}</span>`
+      : '<span class="hnt">No red news left this week</span><span class="hsub">' + (PC ? "Next week's list comes Sunday evening." : "Next week's list comes with your next Sync after Sunday evening.") + "</span>";
+    const chips = tday.filter((e) => e !== nx).map((e) => `<span class="hnchip${gone(e) ? " out" : ""}">${esc(e.timeCT)} ${esc(e.title)}</span>`).join("");
+    el.innerHTML = '<div class="hnbar">' + head + '<span class="hnnext">' + next + "</span>" +
+      (chips ? '<span class="hntoday"><span class="muted">Today</span>' + chips + "</span>" : "") +
+      `<button type="button" class="hnx" aria-expanded="${nwOpen}">${nwOpen ? "Hide the list ▴" : "Today " + tday.length + " · rest of week " + rest.length + " ▾"}</button></div>` +
+      `<div class="hnmore${nwOpen ? " open" : ""}"><div><h4>Today · ${esc(dl(today))}</h4>${tday.length ? tday.map((e) => row(e, e.timeCT)).join("") : '<p class="hsub" style="margin:0">None today.</p>'}</div>` +
+      `<div><h4>Rest of the week</h4>${rest.length ? rest.map((e) => row(e, dl(e.date).split(" ")[0] + " " + e.timeCT)).join("") : '<p class="hsub" style="margin:0">None left this week.</p>'}</div>` +
+      `<p class="hnfoot">${NW.note ? esc(NW.note) + " · " : ""}List updated ${NW.fetchedAt ? esc(new Date(NW.fetchedAt).toLocaleDateString("en-US", { timeZone: "America/Chicago", weekday: "short", month: "numeric", day: "numeric" }) + " " + ctTime(NW.fetchedAt)) : "(time unknown)"}${PC ? "" : " · from your last Sync"}.</p></div>`;
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest(".hnx")) { nwOpen = !nwOpen; renderNews(); } });
+  setInterval(() => { if (!document.hidden) renderNews(); }, 30000);   // the countdown (PC: the menu box shows on every tab)
+  if (PC) setInterval(() => { if (!document.hidden) loadNews(); }, 600000);   // the shared list changes a few times a day at most
+
   // ---------- Home: this month, next paycheck, debt-free date, progress, today's passage, due next 7 days, Top 3 + habits ----------
   function renderHome() {
+    renderNews();
     const n = nowYm(), done = new Set(S.paid[L.toYm(n)] || []), act = S.bills.filter((b) => b.type !== "plan" || isActivePlan(b)), fixed = act.filter((b) => b.type !== "plan" && (!b.once || billIn(b, n) > 0));
     const total = act.reduce((t, b) => t + billIn(b, n), 0), paidAmt = fixed.reduce((t, b) => t + partsNow(b, n).filter((p) => done.has(partKey(b, p.part)) || done.has(b.id)).reduce((s, p) => s + p.amt, 0), 0);   // split: each checked part counts
     const mName = L.fromYm(n).toLocaleDateString("en-US", { month: "long" }), pct = (a, b) => b > 0 ? Math.min(100, Math.max(0, a / b * 100)).toFixed(0) : 0;
@@ -1622,6 +1652,7 @@
       if (!file || file.size > 2 * 1024 * 1024) throw new Error("not a sync file");
       const o = JSON.parse(await file.text());
       if (!o || o.v !== 1 || !["bills", "cats", "spend", "subs"].every((k) => Array.isArray(o[k]))) throw new Error("not a sync file");
+      const nw = L.shapeNews(o.news); if (nw) { NW = nw; try { localStorage.setItem(NEWS_KEY, JSON.stringify(nw)); } catch {} }   // red news the PC put in the file (shown only)
       const m = DPS.merge(S, clean(o)); keep(m.doc); renderAll(); phoneSay();
       msg("syncMsg", "Opened." + (syncedText(m.report) || " Nothing new.") + " Now tap 2 to save it back.");
     } catch { msg("syncMsg", "That isn't the planner's sync file (debt-planner-sync.json). Nothing changed."); }
@@ -1647,5 +1678,5 @@
   // the helper's "2027 Planner" button opens 127.0.0.1:8791/#p27: start on that tab (only names of real tabs count)
   if (/^#guides\//.test(location.hash)) { gdHash(); }
   { const h = location.hash.slice(1); if ([...document.querySelectorAll("#tabs button")].some((b) => b.dataset.t === h)) { showTab(h); if (h !== "guides") { const top = () => window.scrollTo(0, 0); top(); addEventListener("load", () => setTimeout(top, 0), { once: true }); } else addEventListener("load", () => setTimeout(gdJumpHere, 300), { once: true }); } }   // after the browser's own #guides jump   // the browser jumps to #section on load; start at the top (Guides scrolls itself to YOU ARE HERE)
-  if (PC) checkBackup(); else phoneSay();
+  if (PC) { checkBackup(); loadNews(); } else phoneSay();
 })();

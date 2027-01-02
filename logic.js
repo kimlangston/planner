@@ -221,7 +221,19 @@
     const r = apr / 1200; return r === 0 ? balance / months : balance * r / (1 - Math.pow(1 + r, -months));
   }
 
-  const api = { num, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, compareFacts, payRecords, paidSince, effBalance, payTime, balTime, extraNeeded, paymentFor, DAY,
+  // Red news (1/1): the shared red news list shaped to known fields only, short text, sorted by time. at = epoch ms.
+  // Public calendar facts only; nothing personal.
+  function shapeNews(j) {
+    if (!j || typeof j !== "object" || j.v !== 1 || !Array.isArray(j.events)) return null;
+    const s = (x, n) => (typeof x === "string" ? x.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n) : "");
+    const ymd = (x) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : "");
+    const ms = (x) => { const t = typeof x === "number" ? x : Date.parse(typeof x === "string" ? x : ""); return Number.isFinite(t) ? t : null; };
+    const events = j.events.slice(0, 80).filter((e) => e && typeof e === "object" && ms(e.at) != null && ymd(e.date) && s(e.title || e.event, 90))
+      .map((e) => ({ at: ms(e.at), date: e.date, timeCT: s(e.timeCT, 12), title: s(e.title || e.event, 90), cur: s(e.cur || e.country, 5) || "USD", forecast: s(e.forecast, 16), previous: s(e.previous, 16) }))
+      .sort((a, b) => a.at - b.at);
+    return { v: 1, fetchedAt: ms(j.fetchedAt), weekOf: ymd(j.weekOf), note: s(j.note, 260), events };
+  }
+  const api = { num, shapeNews, ym, fromYm, parseYmd, parseYm, toYmd, toYm, dueDate, PER_YEAR, payDates, paycheckWindows, simulate, compareFacts, payRecords, paidSince, effBalance, payTime, balTime, extraNeeded, paymentFor, DAY,
     payDaysIn, okSplit, partsFor, splitTotal, partPayId, payPart, payoutPay, payoutPayId, payoutOk, payoutTotals, payoutTax,
     okPattern, amountFor, avgAmount, parsePattern, aprOf, subMonthly, renewalsBetween, nextRenewal, planLeftN, planLeft, planDates, planPaid, planMonthly, PLAN_PER_YEAR };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.DPL = api;
